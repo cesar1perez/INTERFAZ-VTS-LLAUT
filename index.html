@@ -555,21 +555,15 @@
                         </div>
                     </div>` : '';
 
-            // RDV: en PZ está en mantenimiento
-            const rdvBtn = isPZ ? `
-                <div onclick="renderRdvMantenimiento()" class="glass-btn p-7 rounded-[2rem] mb-5 flex items-center gap-5 shadow-2xl" style="background:linear-gradient(135deg,#3f3f46 0%,#52525b 50%,#71717a 100%);border:2px solid #a1a1aa;cursor:pointer">
-                    <div class="w-16 h-16 rounded-2xl flex items-center justify-center text-3xl shadow-lg shrink-0" style="background:rgba(0,0,0,.3);color:#fef08a"><i class="fas fa-screwdriver-wrench"></i></div>
-                    <div>
-                        <h4 class="text-2xl font-black uppercase leading-tight text-white">Reporte Diario de Visitas</h4>
-                        <p class="text-[10px] font-bold uppercase tracking-tight flex items-center gap-1" style="color:#fef9c3"><i class="fas fa-circle text-[6px]"></i>En mantenimiento · próximamente</p>
-                    </div>
-                </div>` : `
-                <a href="${RDV_URL}" target="_blank" rel="noopener" class="block no-underline">
+            // RDV: TUL y PZ ya tienen su plataforma propia
+            const rdvHref = isPZ ? 'https://grupollanterama.github.io/RDV-POZARICA/' : RDV_URL;
+            const rdvBtn = `
+                <a href="${rdvHref}" target="_blank" rel="noopener" class="block no-underline">
                 <div class="glass-btn p-7 rounded-[2rem] mb-5 flex items-center gap-5 shadow-2xl" style="background:linear-gradient(135deg,#022c22 0%,#065f46 50%,#0d9488 100%);border:2px solid #2dd4bf">
                     <div class="w-16 h-16 rounded-2xl flex items-center justify-center text-3xl shadow-lg shrink-0" style="background:rgba(0,0,0,.3);color:#5eead4"><i class="fas fa-map-location-dot"></i></div>
                     <div>
                         <h4 class="text-2xl font-black uppercase leading-tight text-white">Reporte Diario de Visitas</h4>
-                        <p class="text-[10px] font-bold uppercase tracking-tight flex items-center gap-1" style="color:#99f6e4">Abrir plataforma RDV <i class="fas fa-arrow-up-right-from-square text-[8px]"></i></p>
+                        <p class="text-[10px] font-bold uppercase tracking-tight flex items-center gap-1" style="color:#99f6e4">Abrir plataforma RDV ${isPZ?'· Poza Rica':''} <i class="fas fa-arrow-up-right-from-square text-[8px]"></i></p>
                     </div>
                 </div>
                 </a>`;
