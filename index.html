@@ -545,13 +545,17 @@
             // Mini-botones Comparativo/Gráficas solo si hay histórico
             const miniTools = showComp ? `
                     <div class="flex gap-2 pt-3" style="border-top:1px solid rgba(0,21,41,.18)">
-                        <div onclick="renderFacturacionDia()" class="glass-btn flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl" style="background:rgba(0,21,41,.12)">
+                        <div onclick="event.stopPropagation();renderFacturacionDia()" class="glass-btn flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl" style="background:rgba(0,21,41,.12)">
                             <i class="fas fa-calendar-day text-sm" style="color:var(--navy)"></i>
                             <span class="text-[10px] font-black uppercase tracking-widest" style="color:var(--navy)">Facturación x Día</span>
                         </div>
-                        <div onclick="renderGraficas()" class="glass-btn flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl" style="background:rgba(0,21,41,.12)">
+                        <div onclick="event.stopPropagation();renderGraficas()" class="glass-btn flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl" style="background:rgba(0,21,41,.12)">
                             <i class="fas fa-chart-pie text-sm" style="color:var(--navy)"></i>
                             <span class="text-[10px] font-black uppercase tracking-widest" style="color:var(--navy)">Gráficas</span>
+                        </div>
+                        <div onclick="event.stopPropagation();renderResumenVendedor()" class="glass-btn flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl shadow-md" style="background:linear-gradient(135deg,#6b21a8,#a855f7);border:1px solid #c084fc" title="Resumen ejecutivo por vendedor">
+                            <i class="fas fa-brain text-sm" style="color:#fff"></i>
+                            <span class="text-[11px] font-black uppercase tracking-widest" style="color:#fff">R</span>
                         </div>
                     </div>` : '';
 
@@ -4127,6 +4131,407 @@
         // Helpers para cambiar filtros desde onclick (evitan escapes en template)
         function factDiaSetTienda(t){ factDiaState.filtroTienda = t; factDiaState.filtroVendedor = null; pintarFacturacionDia(); }
         function factDiaSetVendedor(v){ factDiaState.filtroVendedor = v; pintarFacturacionDia(); }
+
+        /* ===================== RESUMEN EJECUTIVO DEL VENDEDOR =====================
+           Reutiliza las hojas campallante + campaauto (mismas que Facturación x Día)
+           y genera un resumen narrativo por vendedor comparando mes vs mes anterior.
+           No modifica nada de lo existente, solo lee datos. */
+        const resumenState = { data:null, loading:false, err:null, mes:null, anio:null };
+
+        async function cargarResumenData(){
+            // Si ya tenemos factDiaState.data, podemos reutilizar lo parseado para parte del análisis,
+            // pero necesitamos importe por cliente por vendedor por mes → re-parseamos las hojas
+            // (son los mismos CSV, en caché del navegador suele ser inmediato).
+            resumenState.loading = true; resumenState.err = null;
+            try{
+                const cfg = CAMPANIA_AGO_CONFIG;
+                const [tulTxt, autoTxt] = await Promise.all([
+                    fetchCsvHoja(cfg.csvUrls.TULANCINGO),
+                    fetchCsvHoja(cfg.csvUrls.AUTO_ROMA)
+                ]);
+                const hojas = {
+                    TULANCINGO: Papa.parse(tulTxt, {header:true, skipEmptyLines:true}).data,
+                    AUTO_ROMA:  Papa.parse(autoTxt, {header:true, skipEmptyLines:true}).data
+                };
+                resumenState.data = procesarResumen(hojas);
+                return true;
+            }catch(e){ resumenState.err = e; return false; }
+            finally{ resumenState.loading = false; }
+        }
+
+        function procesarResumen(hojas){
+            // Estructura: porMesVend[YYYY-MM][claveVend] = {importe,costo,facturas:Set,clientes:{codCli:{nombre,importe}},cats:{...}}
+            const porMesVend = {};
+            const mesesSet = new Set();
+            for(const hoja in hojas){
+                (hojas[hoja]||[]).forEach(row=>{
+                    const f = parseFechaVenta(row['Fecha']||row['FECHA']||row['fecha']);
+                    if(!f) return;
+                    const codVend = String(row['Cod Vend 1']||row['COD VEND 1']||row['Cod Vend']||'').replace(/\D/g,'').padStart(3,'0');
+                    const almacen = String(row['Almacen']||row['ALMACEN']||'').replace(/\D/g,'').padStart(3,'0');
+                    const matchVend = (v) => {
+                        const p = v.hoja===hoja && v.codVend===codVend && (v.almacen===null||v.almacen===almacen);
+                        if(p) return true;
+                        if(!v.aliases) return false;
+                        return v.aliases.some(a=>a.hoja===hoja && a.codVend===codVend && (a.almacen==null||a.almacen===almacen));
+                    };
+                    const vendedor = FACT_DIA_VENDEDORES.find(matchVend);
+                    if(!vendedor) return;
+                    const mesKey = `${f.anio}-${String(f.mes).padStart(2,'0')}`;
+                    mesesSet.add(mesKey);
+                    if(!porMesVend[mesKey]) porMesVend[mesKey] = {};
+                    if(!porMesVend[mesKey][vendedor.clave]){
+                        porMesVend[mesKey][vendedor.clave] = {
+                            importe:0, costo:0,
+                            facturas:new Set(), clientes:{},
+                            cats:{acum:0,lub:0,moto:0,filt:0,llan:0,casc:0}
+                        };
+                    }
+                    const acc = porMesVend[mesKey][vendedor.clave];
+                    const imp = n(row['Importe']||row['IMPORTE']);
+                    const cos = n(row['Costo']||row['COSTO']);
+                    const cant= n(row['Cantidad']||row['CANTIDAD']);
+                    acc.importe += imp; acc.costo += cos;
+                    const fact = String(row['Factura']||row['FACTURA']||'').trim();
+                    if(fact) acc.facturas.add(fact);
+                    const codCli = String(row['Cod de cliente']||row['COD DE CLIENTE']||'').trim();
+                    const nomCli = String(row['Cliente']||row['CLIENTE']||'').trim();
+                    if(codCli){
+                        if(!acc.clientes[codCli]) acc.clientes[codCli] = {nombre:nomCli, importe:0};
+                        acc.clientes[codCli].importe += imp;
+                        if(nomCli && nomCli.length > (acc.clientes[codCli].nombre||'').length) acc.clientes[codCli].nombre = nomCli;
+                    }
+                    const clasif = String(row['Clasificacion']||row['CLASIFICACION']||'').toUpperCase().trim();
+                    for(const cat of FACT_DIA_CATEGORIAS){ if(cat.match(clasif)){ acc.cats[cat.key] += cant; break; } }
+                });
+            }
+            return { porMesVend, meses: [...mesesSet].sort() };
+        }
+
+        function renderResumenVendedor(){
+            const html = `
+            ${backBtn("renderPeriods()","Dashboard Comercial")}
+            <div class="rounded-[2rem] p-6 mb-4 text-center text-white" style="background:linear-gradient(135deg,#4c1d95,#6b21a8 50%,#a855f7);border-bottom:4px solid #e9d5ff">
+                <i class="fas fa-brain text-3xl mb-2" style="color:#e9d5ff"></i>
+                <p class="text-[10px] font-black uppercase tracking-[0.3em] mb-1" style="color:#e9d5ff">Análisis ejecutivo · narrativa generada</p>
+                <h2 class="text-2xl font-black uppercase tracking-tight leading-none">Resumen por Vendedor</h2>
+            </div>
+            <div id="resumen-content">
+                <div class="surface rounded-2xl p-10 text-center">
+                    <div class="w-10 h-10 border-4 rounded-full animate-spin mx-auto mb-4" style="border-color:#a855f7;border-top-color:transparent"></div>
+                    <p class="text-[11px] font-black muted uppercase tracking-widest">Leyendo hojas y preparando análisis...</p>
+                </div>
+            </div>`;
+            document.getElementById('content-area').innerHTML = html;
+            window.scrollTo(0,0);
+            (async ()=>{
+                if(!resumenState.data) await cargarResumenData();
+                // Mes por defecto = el más reciente con datos
+                if(!resumenState.mes && resumenState.data && resumenState.data.meses.length){
+                    const ult = resumenState.data.meses[resumenState.data.meses.length-1];
+                    const [a,m] = ult.split('-').map(Number);
+                    resumenState.anio = a; resumenState.mes = m;
+                }
+                pintarResumenVendedor();
+            })();
+        }
+
+        function pintarResumenVendedor(){
+            const cont = document.getElementById('resumen-content');
+            if(!cont) return;
+            if(resumenState.err){
+                cont.innerHTML = `<div class="surface rounded-2xl p-8 text-center">
+                    <i class="fas fa-cloud-slash text-4xl mb-3" style="color:var(--bad)"></i>
+                    <p class="text-[13px] font-black uppercase txt mb-2">No se pudo conectar</p>
+                    <p class="text-[12px] muted mb-4">${String(resumenState.err.message||resumenState.err)}</p>
+                    <button onclick="resumenState.data=null;renderResumenVendedor()" class="glass-btn chip-accent px-8 py-3 rounded-xl text-[11px] font-black uppercase tracking-widest"><i class="fas fa-rotate mr-2"></i>Reintentar</button>
+                </div>`;
+                return;
+            }
+            const data = resumenState.data;
+            if(!data){ cont.innerHTML = '<p class="text-center muted p-8">Sin datos</p>'; return; }
+
+            const mesesNom = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+            const mesSelKey = `${resumenState.anio}-${String(resumenState.mes).padStart(2,'0')}`;
+            const idxSel = data.meses.indexOf(mesSelKey);
+            const mesAnteriorKey = idxSel>0 ? data.meses[idxSel-1] : null;
+
+            // Selector de meses
+            const chips = data.meses.map(m=>{
+                const [a,mm] = m.split('-');
+                const activo = m === mesSelKey;
+                return `<button onclick="resumenState.mes=${parseInt(mm,10)};resumenState.anio=${parseInt(a,10)};pintarResumenVendedor()" class="px-3 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest ${activo?'chip-accent':'glass-btn surface'}">${mesesNom[parseInt(mm,10)-1]} ${a}</button>`;
+            }).join('');
+
+            const mesActual = data.porMesVend[mesSelKey] || {};
+            const mesAnt = mesAnteriorKey ? (data.porMesVend[mesAnteriorKey]||{}) : {};
+
+            // Ranking de vendedores del mes
+            const ranking = FACT_DIA_VENDEDORES.map(v=>{
+                const d = mesActual[v.clave];
+                return { ...v, importe: d?d.importe:0, data:d };
+            }).filter(v=>v.importe>0).sort((a,b)=>b.importe-a.importe);
+            const campeon = ranking[0], ultimo = ranking[ranking.length-1];
+
+            // Totales del mes
+            const totMes = ranking.reduce((s,v)=>s+v.importe,0);
+            const totMesAnt = Object.values(mesAnt).reduce((s,v)=>s+v.importe,0);
+            const crecGral = totMesAnt>0 ? ((totMes-totMesAnt)/totMesAnt*100) : 0;
+
+            // Agrupar por tienda
+            const tiendas = {};
+            FACT_DIA_VENDEDORES.forEach(v=>{ if(!tiendas[v.tienda]) tiendas[v.tienda]=[]; tiendas[v.tienda].push(v); });
+
+            cont.innerHTML = `
+                <div class="surface rounded-2xl p-4 mb-4">
+                    <p class="text-[10px] font-black muted uppercase tracking-widest mb-2">Mes a analizar</p>
+                    <div class="flex gap-2 flex-wrap">${chips}</div>
+                </div>
+
+                <!-- Panorama general -->
+                <div class="surface rounded-2xl p-5 mb-4" style="border-left:5px solid #a855f7;background:linear-gradient(135deg,rgba(168,85,247,.06),transparent)">
+                    <p class="text-[10px] font-black uppercase tracking-widest mb-2" style="color:#6b21a8"><i class="fas fa-eye mr-1"></i>Panorama ejecutivo · ${mesesNom[resumenState.mes-1]} ${resumenState.anio}</p>
+                    <p class="text-[13px] leading-relaxed txt">${narrativaGeneral(ranking, totMes, totMesAnt, crecGral, campeon, ultimo, mesAnteriorKey?mesesNom[parseInt(mesAnteriorKey.split('-')[1],10)-1]:null)}</p>
+                </div>
+
+                <!-- Resumen por vendedor, agrupado por tienda -->
+                ${Object.entries(tiendas).map(([tienda,vends])=>{
+                    const vendsConDato = vends.filter(v=>mesActual[v.clave] || mesAnt[v.clave]);
+                    if(!vendsConDato.length) return '';
+                    return `
+                    <div class="mb-3 mt-5 p-3 rounded-xl" style="background:linear-gradient(90deg,#001529,#334155);color:#facc15">
+                        <p class="text-[11px] font-black uppercase tracking-widest"><i class="fas fa-warehouse mr-2"></i>${tienda}</p>
+                    </div>
+                    ${vendsConDato.map(v=>tarjetaVendedor(v, mesActual[v.clave], mesAnt[v.clave], data, mesSelKey)).join('')}`;
+                }).join('')}
+
+                <p class="text-center text-[10px] muted mt-4 mb-6 uppercase tracking-widest"><i class="fas fa-circle-info mr-1"></i>Narrativa generada a partir de ${Object.values(mesActual).reduce((s,v)=>s+v.facturas.size,0)} facturas del mes · tono formal con picante informativo</p>
+            `;
+        }
+
+        /* ==== Generadores de narrativa (templates) ==== */
+        function pct(n){ return (n>=0?'+':'')+n.toFixed(1)+'%'; }
+        function mFmt(v){ return '$' + Math.round(v).toLocaleString('es-MX'); }
+
+        function narrativaGeneral(ranking, totMes, totMesAnt, crecGral, campeon, ultimo, mesAntNom){
+            if(!ranking.length) return 'Sin facturación capturada para el periodo seleccionado. El sheet todavía no refleja movimiento, así que el panorama está oficialmente en silencio.';
+            const tono = crecGral >= 10 ? 'claramente al alza' : (crecGral >= 0 ? 'en terreno positivo' : (crecGral >= -10 ? 'con una ligera resaca' : 'con un bajón que amerita café'));
+            const comparativo = mesAntNom ? `vs ${mesAntNom} (${mFmt(totMesAnt)}) → ${pct(crecGral)} ${crecGral>=0?'📈':'📉'}` : '(no hay mes previo para comparar, así que celebramos sin contexto)';
+            const brecha = ranking.length>1 ? ((campeon.importe-ultimo.importe)/ultimo.importe*100).toFixed(0) : 0;
+            return `El equipo cerró el mes ${tono} con <b>${mFmt(totMes)}</b> facturados ${comparativo}. <b>${campeon.nombre}</b> encabeza el tablero con ${mFmt(campeon.importe)} y marca el estándar de lo que se puede hacer cuando uno madruga. ${ranking.length>1?`En el otro extremo, <b>${ultimo.nombre}</b> cierra con ${mFmt(ultimo.importe)} — una brecha de ${brecha}% respecto al líder, suficiente para una conversación sincera en el próximo uno-a-uno.`:''} En resumen: ${crecGral>=0?'buen pulso, hay que sostenerlo':'toca apretar el paso antes de que el siguiente corte llegue sin avisar'}.`;
+        }
+
+        function tarjetaVendedor(v, actual, anterior, data, mesSelKey){
+            const importe = actual?actual.importe:0;
+            const costo   = actual?actual.costo:0;
+            const util    = importe - costo;
+            const margen  = importe>0 ? (util/importe*100) : 0;
+            const impAnt  = anterior?anterior.importe:0;
+            const crec    = impAnt>0 ? ((importe-impAnt)/impAnt*100) : (importe>0?100:0);
+            const nClis   = actual?Object.keys(actual.clientes).length:0;
+            const nClisAnt= anterior?Object.keys(anterior.clientes).length:0;
+            const nFact   = actual?actual.facturas.size:0;
+            // Historial reciente últimos 6 meses
+            const idx = data.meses.indexOf(mesSelKey);
+            const ultimos = data.meses.slice(Math.max(0,idx-5), idx+1);
+            const serie = ultimos.map(m=>{
+                const d = (data.porMesVend[m]||{})[v.clave];
+                return { mes:m, importe: d?d.importe:0 };
+            });
+            const maxSerie = Math.max(...serie.map(s=>s.importe), 1);
+            // Mejor y peor mes histórico
+            const histAll = data.meses.map(m=>({mes:m, imp:(data.porMesVend[m]||{})[v.clave]?.importe||0})).filter(x=>x.imp>0);
+            const mejorHist = histAll.length?histAll.reduce((a,b)=>a.imp>=b.imp?a:b):null;
+
+            // Clientes que cayeron (en mes anterior facturaron, este mes 0)
+            const caidos = [];
+            if(anterior && actual){
+                for(const cod in anterior.clientes){
+                    const impA = anterior.clientes[cod].importe;
+                    const impN = actual.clientes[cod]?actual.clientes[cod].importe:0;
+                    if(impA > 0 && impN < impA*0.5){
+                        caidos.push({cod, nom:anterior.clientes[cod].nombre, impA, impN, diff:impN-impA});
+                    }
+                }
+            } else if(anterior){
+                for(const cod in anterior.clientes){
+                    caidos.push({cod, nom:anterior.clientes[cod].nombre, impA:anterior.clientes[cod].importe, impN:0, diff:-anterior.clientes[cod].importe});
+                }
+            }
+            caidos.sort((a,b)=>a.diff-b.diff);
+
+            // Nuevos o crecieron
+            const crecidos = [];
+            if(actual){
+                for(const cod in actual.clientes){
+                    const impN = actual.clientes[cod].importe;
+                    const impA = anterior && anterior.clientes[cod] ? anterior.clientes[cod].importe : 0;
+                    if(impN > impA * 1.3 && impN>500){
+                        crecidos.push({cod, nom:actual.clientes[cod].nombre, impA, impN, diff:impN-impA});
+                    }
+                }
+            }
+            crecidos.sort((a,b)=>b.diff-a.diff);
+
+            // Línea estrella y línea caída
+            const catsActual = actual?actual.cats:{};
+            const catsAnt = anterior?anterior.cats:{};
+            const catsAnalisis = FACT_DIA_CATEGORIAS.map(c=>{
+                const ca = catsActual[c.key]||0, cb = catsAnt[c.key]||0;
+                return { ...c, ca, cb, diff:ca-cb, pct: cb>0?((ca-cb)/cb*100):(ca>0?100:0) };
+            });
+            const estrella = catsAnalisis.filter(c=>c.ca>0).sort((a,b)=>b.pct-a.pct)[0];
+            const caida    = catsAnalisis.filter(c=>c.cb>0).sort((a,b)=>a.pct-b.pct)[0];
+
+            // Estado
+            let estadoChip, tono;
+            if(importe===0){ estadoChip = `<span class="px-3 py-1 rounded-full text-[9px] font-black uppercase" style="background:#fecaca;color:#991b1b">Sin movimiento</span>`; tono='silencio total'; }
+            else if(crec >= 20){ estadoChip = `<span class="px-3 py-1 rounded-full text-[9px] font-black uppercase" style="background:#bbf7d0;color:#166534">🚀 En llamas</span>`; tono='en llamas'; }
+            else if(crec >= 5){ estadoChip = `<span class="px-3 py-1 rounded-full text-[9px] font-black uppercase" style="background:#dcfce7;color:#15803d">✓ Al alza</span>`; tono='al alza'; }
+            else if(crec >= -5){ estadoChip = `<span class="px-3 py-1 rounded-full text-[9px] font-black uppercase" style="background:#fef9c3;color:#854d0e">↔ Estable</span>`; tono='estable'; }
+            else if(crec >= -20){ estadoChip = `<span class="px-3 py-1 rounded-full text-[9px] font-black uppercase" style="background:#fed7aa;color:#9a3412">↓ Bajón</span>`; tono='en bajón'; }
+            else { estadoChip = `<span class="px-3 py-1 rounded-full text-[9px] font-black uppercase" style="background:#fecaca;color:#991b1b">🔻 Caída fuerte</span>`; tono='caída seria'; }
+
+            const narrativa = narrarVendedor(v, importe, util, margen, crec, impAnt, nClis, nClisAnt, nFact, caidos, crecidos, estrella, caida, mejorHist, mesSelKey, tono);
+
+            const sparkline = serie.map((s,i)=>{
+                const h = maxSerie>0 ? (s.importe/maxSerie*32) : 0;
+                const [a,m]=s.mes.split('-');
+                const esMesSel = s.mes === mesSelKey;
+                return `<div class="flex flex-col items-center gap-0.5" title="${s.mes}: ${mFmt(s.importe)}">
+                    <div style="width:14px;background:${esMesSel?v.color:'rgba(100,116,139,.35)'};height:${Math.max(h,2)}px;border-radius:2px"></div>
+                    <span class="text-[8px] muted">${['','E','F','M','A','My','Jn','Jl','Ag','S','O','N','D'][parseInt(m,10)]}</span>
+                </div>`;
+            }).join('');
+
+            return `
+            <div class="surface rounded-2xl p-5 mb-3 shadow-sm" style="border-left:6px solid ${v.color}">
+                <div class="flex items-center justify-between gap-2 mb-2 flex-wrap">
+                    <div class="flex items-center gap-2">
+                        <div class="w-10 h-10 rounded-xl flex items-center justify-center text-white font-black" style="background:${v.color}">${v.nombre.split(' ').map(x=>x[0]).slice(0,2).join('')}</div>
+                        <div>
+                            <p class="font-black text-[15px] txt">${v.nombre}</p>
+                            <p class="text-[9px] muted uppercase">${v.tienda} · Cod ${v.codVend}${v.almacen?' / Alm '+v.almacen:''}</p>
+                        </div>
+                    </div>
+                    ${estadoChip}
+                </div>
+
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 my-3">
+                    <div class="rounded-lg p-2 text-center" style="background:var(--surface-2)">
+                        <p class="text-[8px] font-black muted uppercase">Facturado</p>
+                        <p class="text-[14px] font-black" style="color:${v.color}">${mFmt(importe)}</p>
+                        <p class="text-[9px] ${crec>=0?'':'muted'}" style="color:${crec>=0?'#16a34a':'#dc2626'}">${impAnt>0?pct(crec):'—'}</p>
+                    </div>
+                    <div class="rounded-lg p-2 text-center" style="background:var(--surface-2)">
+                        <p class="text-[8px] font-black muted uppercase">Utilidad</p>
+                        <p class="text-[14px] font-black" style="color:#16a34a">${mFmt(util)}</p>
+                        <p class="text-[9px] muted">${margen.toFixed(0)}% margen</p>
+                    </div>
+                    <div class="rounded-lg p-2 text-center" style="background:var(--surface-2)">
+                        <p class="text-[8px] font-black muted uppercase">Clientes</p>
+                        <p class="text-[14px] font-black txt">${nClis}</p>
+                        <p class="text-[9px] muted">${nClisAnt?'vs '+nClisAnt+' ant.':'—'}</p>
+                    </div>
+                    <div class="rounded-lg p-2 text-center" style="background:var(--surface-2)">
+                        <p class="text-[8px] font-black muted uppercase">Facturas</p>
+                        <p class="text-[14px] font-black txt">${nFact}</p>
+                        <p class="text-[9px] muted">${nFact>0?Math.round(importe/nFact).toLocaleString('es-MX')+'/fact':'—'}</p>
+                    </div>
+                </div>
+
+                <div class="flex items-end gap-1 mb-3 p-2 rounded-lg" style="background:var(--surface-2)">
+                    ${sparkline}
+                </div>
+
+                <div class="p-3 rounded-lg mb-3" style="background:rgba(168,85,247,.07);border-left:3px solid #a855f7">
+                    <p class="text-[12px] leading-relaxed txt">${narrativa}</p>
+                </div>
+
+                ${caidos.length?`
+                <details class="mb-2">
+                    <summary class="text-[11px] font-black cursor-pointer" style="color:#dc2626"><i class="fas fa-arrow-trend-down mr-1"></i>Clientes que bajaron consumo (${caidos.length})</summary>
+                    <div class="mt-2 p-2 rounded-lg" style="background:rgba(220,38,38,.05)">
+                        ${caidos.slice(0,6).map(c=>`<p class="text-[11px] leading-snug mb-1"><b>${c.nom||'—'}</b> <span class="text-[9px] muted">${c.cod}</span>: ${mFmt(c.impA)} → ${mFmt(c.impN)} <span style="color:#dc2626;font-weight:800">(${pct(c.impA>0?((c.impN-c.impA)/c.impA*100):-100)})</span></p>`).join('')}
+                        ${caidos.length>6?`<p class="text-[9px] muted mt-1">+${caidos.length-6} más</p>`:''}
+                    </div>
+                </details>`:''}
+
+                ${crecidos.length?`
+                <details>
+                    <summary class="text-[11px] font-black cursor-pointer" style="color:#16a34a"><i class="fas fa-arrow-trend-up mr-1"></i>Clientes que subieron consumo (${crecidos.length})</summary>
+                    <div class="mt-2 p-2 rounded-lg" style="background:rgba(22,163,74,.05)">
+                        ${crecidos.slice(0,6).map(c=>`<p class="text-[11px] leading-snug mb-1"><b>${c.nom||'—'}</b> <span class="text-[9px] muted">${c.cod}</span>: ${mFmt(c.impA)} → ${mFmt(c.impN)} <span style="color:#16a34a;font-weight:800">(${pct(c.impA>0?((c.impN-c.impA)/c.impA*100):100)})</span></p>`).join('')}
+                        ${crecidos.length>6?`<p class="text-[9px] muted mt-1">+${crecidos.length-6} más</p>`:''}
+                    </div>
+                </details>`:''}
+            </div>`;
+        }
+
+        function narrarVendedor(v, importe, util, margen, crec, impAnt, nClis, nClisAnt, nFact, caidos, crecidos, estrella, caida, mejorHist, mesSelKey, tono){
+            if(importe === 0){
+                return `<b>${v.nombre}</b> no registró facturación este mes. ${nClisAnt>0?`El mes pasado atendía a ${nClisAnt} clientes y de pronto desapareció del radar — vale la pena una llamada para ver qué pasó.`:'No hay historia reciente que compare, así que lo dejamos como "en evaluación" por ahora.'}`;
+            }
+            const aperturas = [
+                `<b>${v.nombre}</b> cerró el mes ${tono} con <b>${mFmt(importe)}</b> en caja`,
+                `Para <b>${v.nombre}</b> el mes terminó ${tono}: <b>${mFmt(importe)}</b> facturados`,
+                `<b>${v.nombre}</b> entregó <b>${mFmt(importe)}</b> este mes`
+            ];
+            const i = (v.codVend.charCodeAt(0) + v.codVend.length) % aperturas.length;
+            let txt = aperturas[i];
+
+            if(impAnt>0){
+                txt += `, lo que representa ${crec>=0?'un avance de':'una caída de'} <b style="color:${crec>=0?'#16a34a':'#dc2626'}">${pct(crec)}</b> frente a los ${mFmt(impAnt)} del mes pasado. `;
+            } else {
+                txt += '. ';
+            }
+
+            txt += `Con <b>${nFact}</b> facturas repartidas en <b>${nClis}</b> clientes${nClisAnt?(nClis>nClisAnt?`, sumando ${nClis-nClisAnt} caras nuevas al libro`:(nClis<nClisAnt?`, aunque ${nClisAnt-nClis} se quedaron en el camino`:', misma cartera que el mes pasado')):''}. `;
+
+            // Margen
+            if(margen >= 25) txt += `El margen (<b>${margen.toFixed(0)}%</b>) está en terreno saludable — hay utilidad real, no solo volumen vacío. `;
+            else if(margen >= 15) txt += `Margen de <b>${margen.toFixed(0)}%</b>: aceptable, pero vale la pena revisar descuentos. `;
+            else if(margen > 0) txt += `El margen bajó a <b>${margen.toFixed(0)}%</b> — se vendió, pero casi regalado; cuidar los precios la próxima vuelta. `;
+
+            // Linea estrella
+            if(estrella && estrella.ca>0){
+                if(estrella.pct>=30) txt += `Su <b>${estrella.label}</b> fue la joya del mes (${estrella.pct>=100?'+':''}${estrella.pct.toFixed(0)}% vs mes anterior). `;
+                else if(estrella.ca>0) txt += `En <b>${estrella.label}</b> sigue siendo consistente. `;
+            }
+
+            // Línea caída
+            if(caida && caida.pct<=-25 && caida.cb>0){
+                txt += `En contraste, <b>${caida.label}</b> perdió terreno (${caida.pct.toFixed(0)}%) — toca empujar esa línea antes del próximo corte. `;
+            }
+
+            // Clientes que cayeron
+            if(caidos.length){
+                const top = caidos[0];
+                txt += `Punto de atención: <b>${top.nom||top.cod}</b> ${top.impN===0?'desapareció del tablero':'redujo su compra'} (${mFmt(top.impA)} → ${mFmt(top.impN)}). `;
+                if(caidos.length>=3) txt += `Y no está solo: hubo ${caidos.length} clientes con caídas significativas. `;
+            }
+
+            // Clientes que crecieron
+            if(crecidos.length){
+                const top = crecidos[0];
+                txt += `Del lado bueno, <b>${top.nom||top.cod}</b> ${top.impA===0?'se estrenó con':'escaló a'} <b>${mFmt(top.impN)}</b> — ese tipo de movimientos salvan el mes. `;
+            }
+
+            // Cierre
+            if(crec >= 20) txt += `Veredicto: ritmo envidiable. Sostener el paso hasta fin de mes es la mitad del trabajo. 🎯`;
+            else if(crec >= 5) txt += `Veredicto: buen pulso. Un empujón más y entra al podio del próximo mes. 💪`;
+            else if(crec >= -5) txt += `Veredicto: estable, pero estable no es destacar. Hay espacio para subir el piso. 📈`;
+            else if(crec >= -20) txt += `Veredicto: se bajó la guardia. Toca recuperar el terreno con los clientes señalados arriba. ⚠️`;
+            else txt += `Veredicto: mes para revisar en junta de ventas. Las cifras hablan y piden acción inmediata. 🚨`;
+
+            if(mejorHist && mesSelKey !== mejorHist.mes && mejorHist.imp > importe * 1.3){
+                const [ma,mm] = mejorHist.mes.split('-');
+                const mNom = ['','Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'][parseInt(mm,10)];
+                txt += ` Dato histórico: su mejor mes fue ${mNom} ${ma} con ${mFmt(mejorHist.imp)} — esa es la barra a vencer.`;
+            }
+
+            return txt;
+        }
 
         function renderFacturacionDia(){
             const html = `
