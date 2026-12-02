@@ -4331,9 +4331,13 @@
             const nClis   = actual?Object.keys(actual.clientes).length:0;
             const nClisAnt= anterior?Object.keys(anterior.clientes).length:0;
             const nFact   = actual?actual.facturas.size:0;
-            // Historial reciente últimos 6 meses
+            // Historial: todo el año del mes seleccionado (enero → mes de referencia)
             const idx = data.meses.indexOf(mesSelKey);
-            const ultimos = data.meses.slice(Math.max(0,idx-5), idx+1);
+            const [anioSel, mesNumSel] = mesSelKey.split('-').map(Number);
+            const ultimos = data.meses.filter(m => {
+                const [a,mm] = m.split('-').map(Number);
+                return a === anioSel && mm <= mesNumSel;
+            });
             const serie = ultimos.map(m=>{
                 const d = (data.porMesVend[m]||{})[v.clave];
                 return { mes:m, importe: d?d.importe:0 };
