@@ -4414,7 +4414,12 @@
                             <p class="text-[9px] muted uppercase">${v.tienda} · Cod ${v.codVend}${v.almacen?' / Alm '+v.almacen:''}</p>
                         </div>
                     </div>
-                    ${estadoChip}
+                    <div class="flex items-center gap-2 flex-wrap justify-end">
+                        ${estadoChip}
+                        <button onclick="generarPresentacionWord('${v.clave}')" class="glass-btn px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest flex items-center gap-1 shadow" style="background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff;border:1px solid #60a5fa" title="Descargar presentación Word completa del año">
+                            <i class="fas fa-file-word"></i>Word
+                        </button>
+                    </div>
                 </div>
 
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 my-3">
@@ -4531,6 +4536,328 @@
             }
 
             return txt;
+        }
+
+        /* ============== PRESENTACIÓN WORD POR VENDEDOR · AÑO 2026 ==============
+           Genera un documento Word (.doc HTML, abre nativo en Word) con análisis
+           exhaustivo: YTD, mensual, FODA, puntos destacados, puntos a cuidar,
+           clientes clave, clientes perdidos, categorías. Excluye diciembre en curso. */
+        async function generarPresentacionWord(claveVend){
+            if(!resumenState.data){
+                const ok = await cargarResumenData();
+                if(!ok){ alert('No se pudo cargar la información. Intenta de nuevo.'); return; }
+            }
+            const v = FACT_DIA_VENDEDORES.find(x=>x.clave===claveVend);
+            if(!v){ alert('Vendedor no encontrado'); return; }
+            const html = construirPresentacionWord(v, resumenState.data);
+            const nombreArchivo = `Presentacion_${v.nombre.replace(/[^\w]+/g,'_')}_2026.doc`;
+            const blob = new Blob(['﻿', html], { type: 'application/msword' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url; a.download = nombreArchivo;
+            document.body.appendChild(a); a.click();
+            setTimeout(()=>{ document.body.removeChild(a); URL.revokeObjectURL(url); }, 200);
+        }
+
+        function construirPresentacionWord(v, data){
+            const mesesNom = ['','Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+            // Filtrar solo meses 2026 y excluir diciembre en curso (hasta que concluya)
+            const hoy = new Date();
+            const esDicActual = hoy.getFullYear() === 2026 && hoy.getMonth() === 11; // 0-indexado
+            const mesesAnio = data.meses.filter(m=>{
+                const [a,mm] = m.split('-').map(Number);
+                if(a !== 2026) return false;
+                if(mm === 12 && esDicActual) return false; // excluir diciembre si aún estamos en él
+                return true;
+            });
+
+            // Serie mensual del vendedor
+            const serie = mesesAnio.map(m => {
+                const d = (data.porMesVend[m]||{})[v.clave];
+                return {
+                    mes: m,
+                    mesNum: parseInt(m.split('-')[1],10),
+                    mesLabel: mesesNom[parseInt(m.split('-')[1],10)],
+                    importe: d?d.importe:0,
+                    costo:   d?d.costo:0,
+                    util:    d? d.importe - d.costo : 0,
+                    nClis:   d?Object.keys(d.clientes).length:0,
+                    nFact:   d?d.facturas.size:0,
+                    cats:    d?d.cats:{acum:0,lub:0,moto:0,filt:0,llan:0,casc:0},
+                    clientes: d?d.clientes:{}
+                };
+            });
+
+            // Totales YTD
+            const totImp = serie.reduce((s,x)=>s+x.importe,0);
+            const totCos = serie.reduce((s,x)=>s+x.costo,0);
+            const totUtil = totImp - totCos;
+            const margenYTD = totImp>0 ? (totUtil/totImp*100) : 0;
+            const totFact = serie.reduce((s,x)=>s+x.nFact,0);
+            const mesesActivos = serie.filter(x=>x.importe>0).length;
+            const promMensual = mesesActivos>0 ? totImp/mesesActivos : 0;
+
+            // Mejor / peor mes
+            const serieActiva = serie.filter(x=>x.importe>0);
+            const mejorMes = serieActiva.length ? serieActiva.reduce((a,b)=>a.importe>=b.importe?a:b) : null;
+            const peorMes = serieActiva.length ? serieActiva.reduce((a,b)=>a.importe<=b.importe?a:b) : null;
+
+            // Categorías YTD
+            const catsYTD = {acum:0,lub:0,moto:0,filt:0,llan:0,casc:0};
+            serie.forEach(x=>{ for(const k in catsYTD) catsYTD[k] += x.cats[k]||0; });
+            const catsArr = FACT_DIA_CATEGORIAS.map(c=>({...c, total:catsYTD[c.key]||0})).sort((a,b)=>b.total-a.total);
+            const catEstrella = catsArr.filter(c=>c.total>0)[0];
+            const catDebil    = catsArr.filter(c=>c.total>0).slice(-1)[0];
+
+            // Clientes YTD (consolidados por código)
+            const clientesYTD = {};
+            serie.forEach(x=>{
+                for(const cod in x.clientes){
+                    if(!clientesYTD[cod]) clientesYTD[cod] = {nombre:x.clientes[cod].nombre, importe:0, meses:0};
+                    clientesYTD[cod].importe += x.clientes[cod].importe;
+                    clientesYTD[cod].meses++;
+                    if((x.clientes[cod].nombre||'').length > (clientesYTD[cod].nombre||'').length) clientesYTD[cod].nombre = x.clientes[cod].nombre;
+                }
+            });
+            const clientesArr = Object.entries(clientesYTD).map(([cod,c])=>({cod,...c})).sort((a,b)=>b.importe-a.importe);
+            const topClientes = clientesArr.slice(0,10);
+            // 80/20 Pareto
+            const umbral80 = totImp * 0.8;
+            let acum=0; const clave80 = [];
+            for(const c of clientesArr){ acum += c.importe; clave80.push(c); if(acum >= umbral80) break; }
+            // Clientes perdidos: facturaron en algún mes y luego dejaron
+            const ultMes = serie.length ? serie[serie.length-1].mes : null;
+            const ultData = ultMes ? (data.porMesVend[ultMes]||{})[v.clave] : null;
+            const codsUlt = ultData ? Object.keys(ultData.clientes) : [];
+            const perdidos = clientesArr.filter(c=>{
+                // Facturaron YTD pero no en el último mes
+                return c.meses >= 2 && !codsUlt.includes(c.cod);
+            }).slice(0,10);
+
+            // Comparativa últimos 2 meses
+            const ult = serie[serie.length-1], pen = serie[serie.length-2];
+            const crecUlt = (ult && pen && pen.importe>0) ? ((ult.importe-pen.importe)/pen.importe*100) : null;
+
+            // Tendencia trimestral (dividir meses en 3 bloques)
+            const n = serie.length;
+            const tercioA = serie.slice(0, Math.floor(n/3)).reduce((s,x)=>s+x.importe,0);
+            const tercioB = serie.slice(Math.floor(n/3), Math.floor(2*n/3)).reduce((s,x)=>s+x.importe,0);
+            const tercioC = serie.slice(Math.floor(2*n/3)).reduce((s,x)=>s+x.importe,0);
+            const tendencia = tercioC > tercioA ? 'al alza' : (tercioC < tercioA*0.85 ? 'a la baja' : 'estable');
+
+            // FODA calculado
+            const F = [], O = [], D = [], A = [];
+            if(margenYTD >= 20) F.push(`Margen YTD sólido de ${margenYTD.toFixed(1)}% sobre ${mFmt(totImp)} facturados — hay rentabilidad real, no solo volumen.`);
+            if(catEstrella && catEstrella.total>0) F.push(`Fortaleza en <b>${catEstrella.label}</b> (${Math.round(catEstrella.total).toLocaleString('es-MX')} unidades en el año), su línea con mayor movimiento.`);
+            if(mejorMes) F.push(`Capacidad demostrada de alcanzar ${mFmt(mejorMes.importe)} en un mes (${mejorMes.mesLabel}) — el techo existe y se ha tocado.`);
+            if(clave80.length <= 5 && clave80.length > 0) F.push(`Cartera concentrada: ${clave80.length} clientes generan el 80% del YTD — relación cercana con cuentas clave.`);
+            else if(clave80.length > 10) F.push(`Cartera diversificada: ${clave80.length} clientes aportan el 80%, menor dependencia de un solo cliente.`);
+            if(tendencia === 'al alza') F.push(`Curva anual <b>${tendencia}</b>: el 3er tercio del año (${mFmt(tercioC)}) supera al 1er tercio (${mFmt(tercioA)}).`);
+
+            if(catDebil && catEstrella && catDebil.total < catEstrella.total * 0.1) O.push(`Oportunidad clara en <b>${catDebil.label}</b>: solo ${Math.round(catDebil.total).toLocaleString('es-MX')} unidades YTD — espacio para crecer sin canibalizar otras líneas.`);
+            if(perdidos.length >= 3) O.push(`Reactivación de ${perdidos.length} clientes que dejaron de comprar en el último mes — cartera caliente con historial.`);
+            if(mesesActivos < 11) O.push(`Meses sin facturación: existen huecos en el año; profesionalizar un ritmo mensual constante estabilizaría el promedio.`);
+            if(promMensual < totImp/11 * 0.7) O.push(`Promedio mensual (${mFmt(promMensual)}) por debajo de lo que la cartera puede dar — hay margen de crecimiento con los mismos clientes.`);
+
+            if(peorMes && mejorMes && peorMes.importe < mejorMes.importe * 0.4) D.push(`Alta variabilidad mes a mes: diferencia de ${(((mejorMes.importe-peorMes.importe)/mejorMes.importe)*100).toFixed(0)}% entre su mejor (${mejorMes.mesLabel}: ${mFmt(mejorMes.importe)}) y peor mes (${peorMes.mesLabel}: ${mFmt(peorMes.importe)}) — señala falta de consistencia.`);
+            if(margenYTD < 15 && margenYTD > 0) D.push(`Margen YTD de ${margenYTD.toFixed(1)}% está por debajo del deseable — revisar descuentos/precios aplicados.`);
+            if(tendencia === 'a la baja') D.push(`Curva anual <b>${tendencia}</b>: el 3er tercio del año (${mFmt(tercioC)}) cayó frente al 1er tercio (${mFmt(tercioA)}).`);
+            if(clave80.length <= 3 && clave80.length > 0) D.push(`Dependencia crítica: ${clave80.length} clientes concentran el 80% del año — si uno se cae, se cae el mes.`);
+
+            if(perdidos.length >= 5) A.push(`${perdidos.length} clientes con compras previas dejaron de facturar en el mes de cierre — riesgo de fuga si no se les toca.`);
+            if(crecUlt !== null && crecUlt < -15) A.push(`El último mes cerró con caída de ${crecUlt.toFixed(1)}% vs el mes previo — señal de alerta temprana.`);
+            if(catsArr.filter(c=>c.total===0).length >= 2) A.push(`Ausencia total de venta en ${catsArr.filter(c=>c.total===0).length} categorías — competencia puede estar llenando ese vacío.`);
+
+            // Puntos a destacar y a cuidar
+            const destacar = [];
+            if(F.length) destacar.push(...F.slice(0,3));
+            if(clave80[0]) destacar.push(`Cliente estrella del año: <b>${clave80[0].nombre||clave80[0].cod}</b> con ${mFmt(clave80[0].importe)}.`);
+            const cuidar = [];
+            if(D.length) cuidar.push(...D.slice(0,3));
+            if(perdidos[0]) cuidar.push(`Cliente que requiere atención inmediata: <b>${perdidos[0].nombre||perdidos[0].cod}</b> — facturó ${mFmt(perdidos[0].importe)} YTD pero no apareció en el último mes.`);
+
+            // Tabla mensual
+            const filasMes = serie.map(x=>{
+                const margMes = x.importe>0 ? ((x.util/x.importe)*100).toFixed(1)+'%' : '—';
+                return `<tr><td>${x.mesLabel} 2026</td><td style="text-align:right">${mFmt(x.importe)}</td><td style="text-align:right">${mFmt(x.costo)}</td><td style="text-align:right">${mFmt(x.util)}</td><td style="text-align:right">${margMes}</td><td style="text-align:center">${x.nClis}</td><td style="text-align:center">${x.nFact}</td></tr>`;
+            }).join('');
+
+            const filasCats = catsArr.map(c=>`<tr><td>${c.label}</td><td style="text-align:right">${Math.round(c.total).toLocaleString('es-MX')}</td><td style="text-align:right">${totImp>0?(c.total/catsArr.reduce((s,x)=>s+x.total,0)*100).toFixed(1)+'%':'—'}</td></tr>`).join('');
+
+            const filasTop = topClientes.map((c,i)=>`<tr><td>${i+1}</td><td>${c.nombre||'—'} <span style="color:#64748b;font-size:9pt">(${c.cod})</span></td><td style="text-align:center">${c.meses}/${mesesActivos}</td><td style="text-align:right"><b>${mFmt(c.importe)}</b></td><td style="text-align:right">${(c.importe/totImp*100).toFixed(1)}%</td></tr>`).join('');
+
+            const filasPerdidos = perdidos.length ? perdidos.map(c=>`<tr><td>${c.nombre||'—'} <span style="color:#64748b;font-size:9pt">(${c.cod})</span></td><td style="text-align:center">${c.meses}</td><td style="text-align:right">${mFmt(c.importe)}</td></tr>`).join('') : '<tr><td colspan="3" style="text-align:center;color:#64748b">— Ningún cliente perdido (todos los activos del año siguen comprando) —</td></tr>';
+
+            const filas80 = clave80.map((c,i)=>`<tr><td>${i+1}</td><td>${c.nombre||'—'} <span style="color:#64748b;font-size:9pt">(${c.cod})</span></td><td style="text-align:right">${mFmt(c.importe)}</td></tr>`).join('');
+
+            // Narrativa ejecutiva
+            const narrativaEjec = `
+                <b>${v.nombre}</b> cerró el periodo ${serie[0]?.mesLabel} – ${serie[serie.length-1]?.mesLabel} 2026 con una facturación acumulada de <b>${mFmt(totImp)}</b>,
+                generando <b>${mFmt(totUtil)}</b> de utilidad (margen ${margenYTD.toFixed(1)}%) a través de <b>${totFact}</b> facturas.
+                Su cartera activa suma <b>${clientesArr.length}</b> clientes distintos durante el año,
+                con un promedio mensual de <b>${mFmt(promMensual)}</b> en los ${mesesActivos} meses con movimiento.
+                Su línea de mayor peso es <b>${catEstrella?catEstrella.label:'—'}</b>,
+                y la curva general del año se ve <b>${tendencia}</b>
+                (${mFmt(tercioA)} en el primer tercio vs ${mFmt(tercioC)} en el último).
+                ${mejorMes?`El mes más alto fue <b>${mejorMes.mesLabel}</b> con ${mFmt(mejorMes.importe)}, demostrando que el techo existe y es alcanzable.`:''}
+                ${peorMes && peorMes.mes !== mejorMes?.mes ?`En contraste, <b>${peorMes.mesLabel}</b> fue el mes más débil (${mFmt(peorMes.importe)}), un dato que invita a entender qué cambió respecto a sus mejores cierres.`:''}
+            `;
+
+            // ===== Composición HTML/Word =====
+            const css = `
+                body{font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#1a202c;line-height:1.45}
+                h1{font-size:28pt;color:#0c1f44;border-bottom:4pt solid ${v.color};padding-bottom:6pt;margin-bottom:4pt}
+                h2{font-size:16pt;color:${v.color};margin-top:18pt;margin-bottom:6pt;border-bottom:1pt solid #cbd5e1;padding-bottom:3pt}
+                h3{font-size:12pt;color:#0c1f44;margin-top:12pt;margin-bottom:4pt}
+                p{margin:4pt 0}
+                table{border-collapse:collapse;width:100%;margin:6pt 0;font-size:10pt}
+                th{background:#0c1f44;color:#facc15;padding:5pt 7pt;text-align:left;font-size:9pt;text-transform:uppercase;letter-spacing:1pt}
+                td{padding:4pt 7pt;border-bottom:1pt solid #e2e8f0}
+                .kpi-box{display:inline-block;width:23%;text-align:center;padding:10pt;background:#f8fafc;border-left:4pt solid ${v.color};margin:4pt 1%}
+                .kpi-lbl{font-size:8pt;color:#64748b;text-transform:uppercase;font-weight:bold}
+                .kpi-val{font-size:16pt;color:#0c1f44;font-weight:bold;margin-top:2pt}
+                .section-intro{background:#eff6ff;border-left:4pt solid #3b82f6;padding:8pt 12pt;margin:8pt 0;font-style:italic;color:#1e3a8a}
+                .foda-box{padding:8pt 12pt;margin:4pt 0;border-radius:4pt}
+                .foda-F{background:#dcfce7;border-left:4pt solid #16a34a}
+                .foda-O{background:#dbeafe;border-left:4pt solid #3b82f6}
+                .foda-D{background:#fef3c7;border-left:4pt solid #eab308}
+                .foda-A{background:#fee2e2;border-left:4pt solid #dc2626}
+                .foda-title{font-weight:bold;font-size:11pt;margin-bottom:4pt}
+                .foda-item{margin-left:14pt;margin-bottom:3pt;font-size:10pt}
+                .destacar{background:#f0fdf4;border-left:4pt solid #16a34a;padding:8pt 12pt;margin:4pt 0}
+                .cuidar{background:#fef2f2;border-left:4pt solid #dc2626;padding:8pt 12pt;margin:4pt 0}
+                .firma{margin-top:24pt;padding-top:8pt;border-top:1pt solid #cbd5e1;color:#64748b;font-size:9pt;text-align:center}
+                .portada{text-align:center;padding:40pt 0;background:${v.color};color:white;margin-bottom:16pt}
+                .portada h1{color:white;border:none}
+                .portada p{color:#fef9c3}
+                .meta-info{font-size:9pt;color:#64748b;margin-bottom:12pt}
+            `;
+
+            const fechaHoy = new Date().toLocaleDateString('es-MX',{day:'2-digit',month:'long',year:'numeric'});
+            const periodoLbl = serie.length ? `${serie[0].mesLabel} – ${serie[serie.length-1].mesLabel} 2026` : '2026';
+
+            return `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+<meta charset="utf-8">
+<title>Presentación ${v.nombre} · 2026</title>
+<style>${css}</style>
+</head>
+<body>
+
+<div class="portada">
+    <h1>${v.nombre}</h1>
+    <p style="font-size:14pt;margin-top:8pt">Análisis de desempeño ${periodoLbl}</p>
+    <p style="font-size:10pt;margin-top:6pt">${v.tienda} · Código ${v.codVend}${v.almacen?' / Almacén '+v.almacen:''}</p>
+</div>
+
+<p class="meta-info">Grupo Llanterama · Fuerza de ventas · Documento generado el ${fechaHoy}</p>
+
+<h2>1. Resumen ejecutivo</h2>
+<p>${narrativaEjec}</p>
+
+<h3>Indicadores YTD</h3>
+<p>
+<span class="kpi-box"><div class="kpi-lbl">Facturado YTD</div><div class="kpi-val">${mFmt(totImp)}</div></span>
+<span class="kpi-box"><div class="kpi-lbl">Utilidad YTD</div><div class="kpi-val" style="color:#16a34a">${mFmt(totUtil)}</div></span>
+<span class="kpi-box"><div class="kpi-lbl">Margen</div><div class="kpi-val">${margenYTD.toFixed(1)}%</div></span>
+<span class="kpi-box"><div class="kpi-lbl">Clientes activos</div><div class="kpi-val">${clientesArr.length}</div></span>
+</p>
+
+<h2>2. Desempeño mes a mes</h2>
+<div class="section-intro">Facturación, utilidad y actividad mensual del vendedor durante el año, ordenado cronológicamente.</div>
+<table>
+    <thead><tr><th>Mes</th><th style="text-align:right">Facturado</th><th style="text-align:right">Costo</th><th style="text-align:right">Utilidad</th><th style="text-align:right">Margen</th><th style="text-align:center">Clientes</th><th style="text-align:center">Facturas</th></tr></thead>
+    <tbody>
+        ${filasMes}
+        <tr style="background:#f8fafc;font-weight:bold;border-top:2pt solid #0c1f44">
+            <td>TOTAL YTD</td>
+            <td style="text-align:right">${mFmt(totImp)}</td>
+            <td style="text-align:right">${mFmt(totCos)}</td>
+            <td style="text-align:right">${mFmt(totUtil)}</td>
+            <td style="text-align:right">${margenYTD.toFixed(1)}%</td>
+            <td style="text-align:center">${clientesArr.length}</td>
+            <td style="text-align:center">${totFact}</td>
+        </tr>
+    </tbody>
+</table>
+
+<h2>3. Distribución por línea de producto (YTD)</h2>
+<div class="section-intro">Cantidad total de unidades facturadas durante el año por categoría de producto, con el peso porcentual de cada línea.</div>
+<table>
+    <thead><tr><th>Categoría</th><th style="text-align:right">Unidades YTD</th><th style="text-align:right">% del total</th></tr></thead>
+    <tbody>${filasCats}</tbody>
+</table>
+
+<h2>4. Cartera de clientes · Top 10 YTD</h2>
+<div class="section-intro">Los 10 clientes que más facturaron al vendedor durante el año, con su participación en meses activos y su peso sobre el total.</div>
+<table>
+    <thead><tr><th>#</th><th>Cliente</th><th style="text-align:center">Meses activos</th><th style="text-align:right">Facturado YTD</th><th style="text-align:right">% del total</th></tr></thead>
+    <tbody>${filasTop}</tbody>
+</table>
+
+<h2>5. Clientes clave · Pareto 80/20</h2>
+<div class="section-intro">${clave80.length} cliente${clave80.length===1?'':'s'} concentra${clave80.length===1?'':'n'} aproximadamente el 80% de la facturación del año. Estos son los nombres sobre los que descansa el mes a mes.</div>
+<table>
+    <thead><tr><th>#</th><th>Cliente</th><th style="text-align:right">Facturado YTD</th></tr></thead>
+    <tbody>${filas80}</tbody>
+</table>
+
+<h2>6. Clientes en riesgo · Posibles pérdidas</h2>
+<div class="section-intro">Clientes que sí facturaron en meses previos del año pero NO aparecen en el mes de cierre del periodo analizado. Candidatos a reactivación inmediata.</div>
+<table>
+    <thead><tr><th>Cliente</th><th style="text-align:center">Meses facturados en el año</th><th style="text-align:right">Facturado YTD</th></tr></thead>
+    <tbody>${filasPerdidos}</tbody>
+</table>
+
+<h2>7. Análisis FODA</h2>
+<div class="section-intro">Lectura estructurada del desempeño del vendedor cruzando indicadores internos y señales del comportamiento de su cartera.</div>
+
+<div class="foda-box foda-F">
+    <div class="foda-title">🟢 Fortalezas</div>
+    ${F.length?F.map(x=>`<div class="foda-item">• ${x}</div>`).join(''):'<div class="foda-item">— Sin fortalezas numéricas destacadas para resaltar en este periodo —</div>'}
+</div>
+<div class="foda-box foda-O">
+    <div class="foda-title">🔵 Oportunidades</div>
+    ${O.length?O.map(x=>`<div class="foda-item">• ${x}</div>`).join(''):'<div class="foda-item">— La cartera y los productos están siendo bien aprovechados; sin huecos evidentes —</div>'}
+</div>
+<div class="foda-box foda-D">
+    <div class="foda-title">🟡 Debilidades</div>
+    ${D.length?D.map(x=>`<div class="foda-item">• ${x}</div>`).join(''):'<div class="foda-item">— Sin debilidades estructurales relevantes en este corte —</div>'}
+</div>
+<div class="foda-box foda-A">
+    <div class="foda-title">🔴 Amenazas</div>
+    ${A.length?A.map(x=>`<div class="foda-item">• ${x}</div>`).join(''):'<div class="foda-item">— Sin amenazas visibles en los datos actuales —</div>'}
+</div>
+
+<h2>8. Puntos a destacar</h2>
+<div class="destacar">
+    ${destacar.length?destacar.map(x=>`<div class="foda-item" style="color:#15803d">✓ ${x}</div>`).join(''):'<div class="foda-item">Pendiente de encontrar hitos sobresalientes en el periodo.</div>'}
+</div>
+
+<h2>9. Puntos a cuidar</h2>
+<div class="cuidar">
+    ${cuidar.length?cuidar.map(x=>`<div class="foda-item" style="color:#991b1b">⚠ ${x}</div>`).join(''):'<div class="foda-item">Sin señales de alarma relevantes por ahora.</div>'}
+</div>
+
+<h2>10. Recomendaciones</h2>
+<ol style="margin-left:20pt;font-size:10pt">
+    ${tendencia==='a la baja'?'<li>Reunión de recuperación: la curva del año está a la baja y debe revertirse en los últimos meses del ejercicio.</li>':''}
+    ${perdidos.length>=3?`<li>Llamar/visitar a los ${Math.min(perdidos.length,5)} clientes de la lista de "posibles pérdidas" dentro de los próximos 7 días naturales.</li>`:''}
+    ${catDebil && catEstrella && catDebil.total < catEstrella.total*0.1?`<li>Diseñar acción específica para mover <b>${catDebil.label}</b>, aprovechando la fortaleza en <b>${catEstrella.label}</b> como ancla cruzada.</li>`:''}
+    ${margenYTD<15?'<li>Revisar política de descuentos y precios aplicados; el margen YTD está por debajo del saludable.</li>':''}
+    ${clave80.length<=3?'<li>Reducir la dependencia crítica de los pocos clientes clave: prospectar activamente al menos 3 cuentas nuevas al mes.</li>':''}
+    ${mesesActivos<11?'<li>Buscar consistencia mensual: existen huecos de facturación que fragmentan la curva anual.</li>':''}
+    <li>Mantener seguimiento quincenal a los clientes del Pareto 80/20 — son el soporte del año.</li>
+</ol>
+
+<p class="firma">
+    Grupo Llanterama · Dashboard Comercial · Análisis generado automáticamente<br>
+    Datos: ${periodoLbl} · ${totFact} facturas analizadas · Diciembre ${esDicActual?'EN CURSO (excluido del análisis hasta cierre)':'incluido'}
+</p>
+
+</body>
+</html>`;
         }
 
         function renderFacturacionDia(){
