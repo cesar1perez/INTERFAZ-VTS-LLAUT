@@ -1106,7 +1106,7 @@
         const grafState = { metric:'imp', year:null, uLine:'REAL ACUMULADORES', vMetric:'imp' };
 
         // ===== Estado del módulo "Puntos por línea de producto" (nuevo) =====
-        // Lee campallante + campaauto, guarda filas crudas con {anio, mes, catKey, vendClave, tienda, descripcion, cantidad}
+        // Lee campallante + campaauto, guarda filas crudas con {anio, mes, dia, catKey, vendClave, tienda, descripcion, cantidad}
         const puntosState = {
             rawRows: null,    // array
             loading: false, err: null,
@@ -1116,7 +1116,9 @@
             filtroDesc: '',   // texto parcial a buscar en descripcion
             anios: [],        // años detectados
             anioRef: null,    // año principal
-            anioVs: null      // año a comparar (null = sin comparación)
+            anioVs: null,     // año a comparar (null = sin comparación)
+            vista: 'anual',   // 'anual' (mes a mes) | 'mensual' (día a día de un solo mes)
+            mesSel: null      // 1-12, solo cuando vista='mensual'
         };
 
         async function cargarPuntosData(){
@@ -1155,7 +1157,7 @@
                         if(!['acum','lub','moto','filt'].includes(catKey)) return;
                         aniosSet.add(f.anio);
                         rows.push({
-                            anio: f.anio, mes: f.mes,
+                            anio: f.anio, mes: f.mes, dia: f.dia||1,
                             catKey,
                             vendClave: vendedor.clave,
                             tienda: vendedor.tienda,
@@ -1175,19 +1177,47 @@
         }
 
         // Agrega filas filtradas por anio → suma por mes (1..12)
+        // Excluye el mes en curso del año actual para no mostrar una caída falsa
         function puntosSerieAnual(anio){
             if(!puntosState.rawRows) return null;
-            const serie = new Array(12).fill(0);
+            const serie = new Array(12).fill(null);
             const descQuery = puntosState.filtroDesc.trim().toUpperCase();
+            // Determinar el mes límite para el año de referencia
+            const hoy = new Date();
+            const anioHoy = hoy.getFullYear();
+            const mesHoy = hoy.getMonth() + 1;
+            const mesLimite = anio === anioHoy ? mesHoy - 1 : 12; // mes anterior si es el año en curso
             puntosState.rawRows.forEach(r=>{
                 if(r.anio !== anio) return;
+                if(r.mes > mesLimite) return; // excluir mes en curso o futuros
                 if(r.catKey !== puntosState.filtroCat) return;
                 if(puntosState.filtroVend && r.vendClave !== puntosState.filtroVend) return;
                 if(puntosState.filtroTienda && r.tienda !== puntosState.filtroTienda) return;
                 if(descQuery && !r.descripcion.includes(descQuery)) return;
-                serie[r.mes-1] += r.cantidad;
+                serie[r.mes-1] = (serie[r.mes-1]||0) + r.cantidad;
             });
+            // Convertir null → 0 solo hasta el mesLimite (deja el resto como null para que Chart no dibuje caída)
+            for(let i=0;i<12;i++){ if(i < mesLimite && serie[i]===null) serie[i]=0; }
             return serie;
+        }
+
+        // Serie diaria para un (anio, mes) específico y vendedor opcional
+        // Si vendedor es null, devuelve un objeto { vendClave: [día1..díaN] } para graficar múltiples líneas
+        function puntosSerieDiaria(anio, mes, vendClave){
+            if(!puntosState.rawRows) return null;
+            const diasEnMes = new Date(anio, mes, 0).getDate();
+            const descQuery = puntosState.filtroDesc.trim().toUpperCase();
+            const porVend = {};
+            puntosState.rawRows.forEach(r=>{
+                if(r.anio !== anio || r.mes !== mes) return;
+                if(r.catKey !== puntosState.filtroCat) return;
+                if(vendClave && r.vendClave !== vendClave) return;
+                if(puntosState.filtroTienda && r.tienda !== puntosState.filtroTienda) return;
+                if(descQuery && !r.descripcion.includes(descQuery)) return;
+                if(!porVend[r.vendClave]) porVend[r.vendClave] = new Array(diasEnMes).fill(0);
+                if(r.dia>=1 && r.dia<=diasEnMes) porVend[r.vendClave][r.dia-1] += r.cantidad;
+            });
+            return { diasEnMes, porVend };
         }
 
         function setPuntosCat(c){ puntosState.filtroCat = c; renderGraficas(); }
@@ -1196,6 +1226,18 @@
         function setPuntosAnioRef(a){ puntosState.anioRef = parseInt(a,10); renderGraficas(); }
         function setPuntosAnioVs(a){ puntosState.anioVs = (a==='__none__')?null:parseInt(a,10); renderGraficas(); }
         function setPuntosDesc(s){ puntosState.filtroDesc = s||''; buildChartPuntos(); }
+        function setPuntosVista(v){
+            puntosState.vista = v;
+            if(v === 'mensual' && !puntosState.mesSel){
+                const hoy = new Date();
+                // Default: mes anterior al actual (que ya está "cerrado")
+                let m = hoy.getMonth(); // 0-idx (= mes anterior en 1-idx)
+                if(m === 0) m = 12; // enero → diciembre del año anterior
+                puntosState.mesSel = m;
+            }
+            renderGraficas();
+        }
+        function setPuntosMes(m){ puntosState.mesSel = parseInt(m,10); renderGraficas(); }
         const grafLineas = [
             {k:'REAL ACUMULADORES', lbl:'Acumuladores'},
             {k:'REAL LUBRICANTES',  lbl:'Lubricantes'},
@@ -1247,11 +1289,86 @@
             if(!canvas || typeof Chart === 'undefined') return;
             try{ if(charts.puntos) charts.puntos.destroy(); }catch(e){}
             if(!puntosState.rawRows){ return; }
-            const MES_ABR = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
             const catMeta = FACT_DIA_CATEGORIAS.find(c=>c.key===puntosState.filtroCat) || FACT_DIA_CATEGORIAS[0];
             const color = catMeta.color;
+            const MES_NOM = ['','Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+
+            // ===== VISTA MENSUAL: por día =====
+            if(puntosState.vista === 'mensual'){
+                const mesSel = puntosState.mesSel || (new Date().getMonth()); // default mes anterior
+                const anio = puntosState.anioRef;
+                const { diasEnMes, porVend } = puntosSerieDiaria(anio, mesSel, puntosState.filtroVend);
+                const labels = Array.from({length:diasEnMes}, (_,i)=> String(i+1));
+                let datasets;
+                if(puntosState.filtroVend){
+                    // Un solo vendedor seleccionado → una línea
+                    const v = FACT_DIA_VENDEDORES.find(x=>x.clave===puntosState.filtroVend);
+                    const data = porVend[puntosState.filtroVend] || new Array(diasEnMes).fill(0);
+                    datasets = [{
+                        label: `${v?v.nombre:'Vendedor'} · ${catMeta.label}`,
+                        data, borderColor: v?v.color:color, backgroundColor:(v?v.color:color)+'33',
+                        pointBackgroundColor: v?v.color:color,
+                        pointRadius:5, pointHoverRadius:8, borderWidth:3,
+                        showLine:true, tension:0.3, fill:false
+                    }];
+                } else {
+                    // Todos los vendedores → una línea por cada vendedor con actividad
+                    datasets = Object.entries(porVend)
+                        .map(([clave,data])=>{
+                            const total = data.reduce((s,v)=>s+v,0);
+                            const v = FACT_DIA_VENDEDORES.find(x=>x.clave===clave);
+                            return { clave, data, total, v };
+                        })
+                        .filter(x=>x.total>0)
+                        .sort((a,b)=>b.total-a.total)
+                        .map(x=>({
+                            label: `${x.v?x.v.nombre:x.clave} (${Math.round(x.total).toLocaleString('es-MX')})`,
+                            data: x.data,
+                            borderColor: x.v?x.v.color:'#64748b',
+                            backgroundColor: (x.v?x.v.color:'#64748b')+'22',
+                            pointBackgroundColor: x.v?x.v.color:'#64748b',
+                            pointRadius:4, pointHoverRadius:7, borderWidth:2,
+                            showLine:true, tension:0.3, fill:false
+                        }));
+                }
+                charts.puntos = new Chart(canvas, {
+                    type:'line',
+                    data:{ labels, datasets },
+                    options:{
+                        responsive:true, maintainAspectRatio:false,
+                        plugins:{
+                            legend:{ labels:{ font:{weight:'900',size:10}, boxWidth:12 } },
+                            tooltip:{ callbacks:{ label:(ctx)=> `${ctx.dataset.label}: ${Math.round(ctx.parsed.y).toLocaleString('es-MX')} u` }}
+                        },
+                        scales:{
+                            y:{ beginAtZero:true, ticks:{font:{weight:'700'}}, title:{display:true,text:'Unidades facturadas',font:{weight:'900',size:11}} },
+                            x:{ ticks:{font:{weight:'700'}}, title:{display:true,text:`Día de ${MES_NOM[mesSel]} ${anio}`,font:{weight:'900',size:11}} }
+                        }
+                    }
+                });
+                // Resumen
+                const resEl = document.getElementById('puntos-resumen');
+                if(resEl){
+                    const totalMes = datasets.reduce((s,ds)=>s+ds.data.reduce((a,b)=>a+b,0),0);
+                    // Encontrar día con más venta global
+                    const diaMax = { dia:0, val:0 };
+                    for(let i=0;i<diasEnMes;i++){
+                        const sumDia = datasets.reduce((s,ds)=>s+(ds.data[i]||0),0);
+                        if(sumDia > diaMax.val){ diaMax.val = sumDia; diaMax.dia = i+1; }
+                    }
+                    const filtros = [];
+                    if(puntosState.filtroVend){ const v = FACT_DIA_VENDEDORES.find(x=>x.clave===puntosState.filtroVend); if(v) filtros.push('vendedor: '+v.nombre); }
+                    if(puntosState.filtroTienda) filtros.push('tienda: '+puntosState.filtroTienda);
+                    if(puntosState.filtroDesc) filtros.push('descripción contiene: '+puntosState.filtroDesc);
+                    resEl.innerHTML = `<b>${MES_NOM[mesSel]} ${anio}</b>: ${Math.round(totalMes).toLocaleString('es-MX')} unidades${diaMax.val>0?` · Día pico: <b>${diaMax.dia} de ${MES_NOM[mesSel]}</b> con ${Math.round(diaMax.val).toLocaleString('es-MX')} u`:''}${filtros.length?' · '+filtros.join(' · '):''}`;
+                }
+                return;
+            }
+
+            // ===== VISTA ANUAL: por mes =====
+            const MES_ABR = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
             const serieRef = puntosSerieAnual(puntosState.anioRef);
-            const totRef = serieRef.reduce((s,v)=>s+v,0);
+            const totRef = serieRef.reduce((s,v)=>s+(v||0),0);
 
             const datasets = [
                 {
@@ -1263,13 +1380,14 @@
                     pointRadius: 6, pointHoverRadius: 9,
                     borderWidth: 3,
                     showLine: true, tension: 0.3,
-                    fill: false
+                    fill: false,
+                    spanGaps: false
                 }
             ];
             let totVs = 0;
             if(puntosState.anioVs){
                 const serieVs = puntosSerieAnual(puntosState.anioVs);
-                totVs = serieVs.reduce((s,v)=>s+v,0);
+                totVs = serieVs.reduce((s,v)=>s+(v||0),0);
                 datasets.push({
                     label: `${puntosState.anioVs} · ${catMeta.label}`,
                     data: serieVs,
@@ -1280,7 +1398,8 @@
                     borderWidth: 2,
                     borderDash: [6,4],
                     showLine: true, tension: 0.3,
-                    fill: false
+                    fill: false,
+                    spanGaps: false
                 });
             }
             charts.puntos = new Chart(canvas, {
@@ -1305,7 +1424,9 @@
             // Resumen de texto bajo la gráfica
             const resEl = document.getElementById('puntos-resumen');
             if(resEl){
-                let txt = `<b>${puntosState.anioRef}</b>: ${Math.round(totRef).toLocaleString('es-MX')} unidades`;
+                const hoy = new Date();
+                const mesExcluido = puntosState.anioRef === hoy.getFullYear() ? hoy.getMonth()+1 : null;
+                let txt = `<b>${puntosState.anioRef}</b>: ${Math.round(totRef).toLocaleString('es-MX')} unidades${mesExcluido?` <span style="color:#64748b">(${['','Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'][mesExcluido]} excluido por estar en curso)</span>`:''}`;
                 if(puntosState.anioVs){
                     const diff = totRef - totVs;
                     const pct = totVs>0 ? (diff/totVs*100).toFixed(1) : '—';
@@ -1436,6 +1557,11 @@
                     </div>
                 </div>
                 <div id="puntos-controles" class="mb-3">
+                    <p class="text-[11px] font-black uppercase tracking-widest muted mb-1">Vista</p>
+                    <div class="flex flex-wrap gap-1 mb-3">
+                        <button onclick="setPuntosVista('anual')" class="px-3 py-1.5 rounded-lg text-[10px] font-black uppercase" style="background:${puntosState.vista==='anual'?'#a855f7':'var(--surface-2)'};color:${puntosState.vista==='anual'?'#fff':'var(--txt)'}"><i class="fas fa-calendar mr-1"></i>Anual · por mes</button>
+                        <button onclick="setPuntosVista('mensual')" class="px-3 py-1.5 rounded-lg text-[10px] font-black uppercase" style="background:${puntosState.vista==='mensual'?'#a855f7':'var(--surface-2)'};color:${puntosState.vista==='mensual'?'#fff':'var(--txt)'}"><i class="fas fa-calendar-day mr-1"></i>Mensual · por día</button>
+                    </div>
                     <p class="text-[11px] font-black uppercase tracking-widest muted mb-1">Línea de producto</p>
                     <div class="flex flex-wrap gap-1 mb-3">
                         <button onclick="setPuntosCat('acum')" class="px-3 py-1.5 rounded-lg text-[10px] font-black uppercase" style="background:${puntosState.filtroCat==='acum'?'#3aa6ff':'var(--surface-2)'};color:${puntosState.filtroCat==='acum'?'#fff':'var(--txt)'}">🔋 Acumuladores</button>
@@ -1445,7 +1571,7 @@
                     </div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
                         <div>
-                            <p class="text-[10px] font-black muted uppercase mb-1">Vendedor</p>
+                            <p class="text-[10px] font-black muted uppercase mb-1">Vendedor${puntosState.vista==='mensual'?' (si eliges "Todos", se trazará una línea por vendedor)':''}</p>
                             <select id="selPuntosVend" onchange="setPuntosVend(this.value)" class="themed p-2 rounded-xl font-black text-[11px] w-full">
                                 <option value="__all__" ${!puntosState.filtroVend?'selected':''}>Todos</option>
                                 ${FACT_DIA_VENDEDORES.map(v=>`<option value="${v.clave}" ${puntosState.filtroVend===v.clave?'selected':''}>${v.nombre} (${v.tienda})</option>`).join('')}
@@ -1459,18 +1585,25 @@
                             </select>
                         </div>
                         <div>
-                            <p class="text-[10px] font-black muted uppercase mb-1">Año de referencia</p>
+                            <p class="text-[10px] font-black muted uppercase mb-1">Año${puntosState.vista==='anual'?' de referencia':''}</p>
                             <select id="selPuntosAnioRef" onchange="setPuntosAnioRef(this.value)" class="themed p-2 rounded-xl font-black text-[11px] w-full">
                                 ${(puntosState.anios||[]).map(a=>`<option value="${a}" ${puntosState.anioRef===a?'selected':''}>${a}</option>`).join('')}
                             </select>
                         </div>
+                        ${puntosState.vista==='anual' ? `
                         <div>
                             <p class="text-[10px] font-black muted uppercase mb-1">Comparar vs</p>
                             <select id="selPuntosAnioVs" onchange="setPuntosAnioVs(this.value)" class="themed p-2 rounded-xl font-black text-[11px] w-full">
                                 <option value="__none__" ${!puntosState.anioVs?'selected':''}>— Sin comparar —</option>
                                 ${(puntosState.anios||[]).map(a=>`<option value="${a}" ${puntosState.anioVs===a?'selected':''}>${a}</option>`).join('')}
                             </select>
-                        </div>
+                        </div>` : `
+                        <div>
+                            <p class="text-[10px] font-black muted uppercase mb-1">Mes a visualizar</p>
+                            <select id="selPuntosMes" onchange="setPuntosMes(this.value)" class="themed p-2 rounded-xl font-black text-[11px] w-full">
+                                ${['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'].map((nm,i)=>`<option value="${i+1}" ${puntosState.mesSel===(i+1)?'selected':''}>${nm}</option>`).join('')}
+                            </select>
+                        </div>`}
                     </div>
                     <div>
                         <p class="text-[10px] font-black muted uppercase mb-1">Buscar en descripción del producto (ej. "15W40", "LTH", "HIDRAULICO")</p>
