@@ -1104,6 +1104,98 @@
         /* ===================== MÓDULO GRÁFICAS ===================== */
         let charts = {};
         const grafState = { metric:'imp', year:null, uLine:'REAL ACUMULADORES', vMetric:'imp' };
+
+        // ===== Estado del módulo "Puntos por línea de producto" (nuevo) =====
+        // Lee campallante + campaauto, guarda filas crudas con {anio, mes, catKey, vendClave, tienda, descripcion, cantidad}
+        const puntosState = {
+            rawRows: null,    // array
+            loading: false, err: null,
+            filtroVend: null, // clave vendedor o null
+            filtroTienda: null, // tienda o null
+            filtroCat: 'acum', // acum | lub | moto | filt (default)
+            filtroDesc: '',   // texto parcial a buscar en descripcion
+            anios: [],        // años detectados
+            anioRef: null,    // año principal
+            anioVs: null      // año a comparar (null = sin comparación)
+        };
+
+        async function cargarPuntosData(){
+            puntosState.loading = true; puntosState.err = null;
+            try{
+                const cfg = CAMPANIA_AGO_CONFIG;
+                const [tulTxt, autoTxt] = await Promise.all([
+                    fetchCsvHoja(cfg.csvUrls.TULANCINGO),
+                    fetchCsvHoja(cfg.csvUrls.AUTO_ROMA)
+                ]);
+                const hojas = {
+                    TULANCINGO: Papa.parse(tulTxt,  {header:true, skipEmptyLines:true}).data,
+                    AUTO_ROMA:  Papa.parse(autoTxt, {header:true, skipEmptyLines:true}).data
+                };
+                const rows = [];
+                const aniosSet = new Set();
+                for(const hoja in hojas){
+                    (hojas[hoja]||[]).forEach(r=>{
+                        const f = parseFechaVenta(r['Fecha']||r['FECHA']||r['fecha']);
+                        if(!f) return;
+                        const codVend = String(r['Cod Vend 1']||r['COD VEND 1']||r['Cod Vend']||'').replace(/\D/g,'').padStart(3,'0');
+                        const almacen = String(r['Almacen']||r['ALMACEN']||'').replace(/\D/g,'').padStart(3,'0');
+                        const match = (v) => {
+                            const p = v.hoja===hoja && v.codVend===codVend && (v.almacen===null||v.almacen===almacen);
+                            if(p) return true;
+                            if(!v.aliases) return false;
+                            return v.aliases.some(a=>a.hoja===hoja && a.codVend===codVend && (a.almacen==null||a.almacen===almacen));
+                        };
+                        const vendedor = FACT_DIA_VENDEDORES.find(match);
+                        if(!vendedor) return;
+                        const clasif = String(r['Clasificacion']||r['CLASIFICACION']||'').toUpperCase().trim();
+                        let catKey = null;
+                        for(const c of FACT_DIA_CATEGORIAS){ if(c.match(clasif)){ catKey = c.key; break; } }
+                        if(!catKey) return;
+                        // Solo las 4 líneas que pediste
+                        if(!['acum','lub','moto','filt'].includes(catKey)) return;
+                        aniosSet.add(f.anio);
+                        rows.push({
+                            anio: f.anio, mes: f.mes,
+                            catKey,
+                            vendClave: vendedor.clave,
+                            tienda: vendedor.tienda,
+                            descripcion: String(r['Descripcion']||r['DESCRIPCION']||'').toUpperCase().trim(),
+                            cantidad: n(r['Cantidad']||r['CANTIDAD'])
+                        });
+                    });
+                }
+                puntosState.rawRows = rows;
+                puntosState.anios = [...aniosSet].sort();
+                const ultimo = puntosState.anios[puntosState.anios.length-1];
+                if(!puntosState.anioRef) puntosState.anioRef = ultimo || new Date().getFullYear();
+                if(!puntosState.anioVs && puntosState.anios.length>1) puntosState.anioVs = puntosState.anios[puntosState.anios.length-2];
+                return true;
+            }catch(e){ puntosState.err = e; return false; }
+            finally{ puntosState.loading = false; }
+        }
+
+        // Agrega filas filtradas por anio → suma por mes (1..12)
+        function puntosSerieAnual(anio){
+            if(!puntosState.rawRows) return null;
+            const serie = new Array(12).fill(0);
+            const descQuery = puntosState.filtroDesc.trim().toUpperCase();
+            puntosState.rawRows.forEach(r=>{
+                if(r.anio !== anio) return;
+                if(r.catKey !== puntosState.filtroCat) return;
+                if(puntosState.filtroVend && r.vendClave !== puntosState.filtroVend) return;
+                if(puntosState.filtroTienda && r.tienda !== puntosState.filtroTienda) return;
+                if(descQuery && !r.descripcion.includes(descQuery)) return;
+                serie[r.mes-1] += r.cantidad;
+            });
+            return serie;
+        }
+
+        function setPuntosCat(c){ puntosState.filtroCat = c; renderGraficas(); }
+        function setPuntosVend(v){ puntosState.filtroVend = (v==='__all__')?null:v; renderGraficas(); }
+        function setPuntosTienda(t){ puntosState.filtroTienda = (t==='__all__')?null:t; renderGraficas(); }
+        function setPuntosAnioRef(a){ puntosState.anioRef = parseInt(a,10); renderGraficas(); }
+        function setPuntosAnioVs(a){ puntosState.anioVs = (a==='__none__')?null:parseInt(a,10); renderGraficas(); }
+        function setPuntosDesc(s){ puntosState.filtroDesc = s||''; buildChartPuntos(); }
         const grafLineas = [
             {k:'REAL ACUMULADORES', lbl:'Acumuladores'},
             {k:'REAL LUBRICANTES',  lbl:'Lubricantes'},
@@ -1148,6 +1240,87 @@
             return out;
         }
         function destroyCharts(){ Object.values(charts).forEach(c=>{ try{c.destroy();}catch(e){} }); charts={}; }
+
+        // ===== Gráfica de puntos: desenvolvimiento por línea de producto año vs año =====
+        function buildChartPuntos(){
+            const canvas = document.getElementById('chPuntos');
+            if(!canvas || typeof Chart === 'undefined') return;
+            try{ if(charts.puntos) charts.puntos.destroy(); }catch(e){}
+            if(!puntosState.rawRows){ return; }
+            const MES_ABR = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
+            const catMeta = FACT_DIA_CATEGORIAS.find(c=>c.key===puntosState.filtroCat) || FACT_DIA_CATEGORIAS[0];
+            const color = catMeta.color;
+            const serieRef = puntosSerieAnual(puntosState.anioRef);
+            const totRef = serieRef.reduce((s,v)=>s+v,0);
+
+            const datasets = [
+                {
+                    label: `${puntosState.anioRef} · ${catMeta.label}`,
+                    data: serieRef,
+                    borderColor: color,
+                    backgroundColor: color + '33',
+                    pointBackgroundColor: color,
+                    pointRadius: 6, pointHoverRadius: 9,
+                    borderWidth: 3,
+                    showLine: true, tension: 0.3,
+                    fill: false
+                }
+            ];
+            let totVs = 0;
+            if(puntosState.anioVs){
+                const serieVs = puntosSerieAnual(puntosState.anioVs);
+                totVs = serieVs.reduce((s,v)=>s+v,0);
+                datasets.push({
+                    label: `${puntosState.anioVs} · ${catMeta.label}`,
+                    data: serieVs,
+                    borderColor: '#94a3b8',
+                    backgroundColor: '#94a3b833',
+                    pointBackgroundColor: '#64748b',
+                    pointRadius: 5, pointHoverRadius: 8,
+                    borderWidth: 2,
+                    borderDash: [6,4],
+                    showLine: true, tension: 0.3,
+                    fill: false
+                });
+            }
+            charts.puntos = new Chart(canvas, {
+                type: 'line',
+                data: { labels: MES_ABR, datasets },
+                options: {
+                    responsive: true, maintainAspectRatio: false,
+                    plugins: {
+                        legend: { labels: { font:{ weight:'900', size:11 } } },
+                        tooltip: {
+                            callbacks: {
+                                label: (ctx)=> `${ctx.dataset.label}: ${Math.round(ctx.parsed.y).toLocaleString('es-MX')} u`
+                            }
+                        }
+                    },
+                    scales: {
+                        y: { beginAtZero: true, ticks:{ font:{weight:'700'} }, title:{ display:true, text:'Unidades facturadas', font:{weight:'900',size:11}} },
+                        x: { ticks:{ font:{weight:'700'} } }
+                    }
+                }
+            });
+            // Resumen de texto bajo la gráfica
+            const resEl = document.getElementById('puntos-resumen');
+            if(resEl){
+                let txt = `<b>${puntosState.anioRef}</b>: ${Math.round(totRef).toLocaleString('es-MX')} unidades`;
+                if(puntosState.anioVs){
+                    const diff = totRef - totVs;
+                    const pct = totVs>0 ? (diff/totVs*100).toFixed(1) : '—';
+                    const signo = diff>=0?'+':'';
+                    const col = diff>=0?'#16a34a':'#dc2626';
+                    txt += ` · <b>${puntosState.anioVs}</b>: ${Math.round(totVs).toLocaleString('es-MX')} · Δ <span style="color:${col};font-weight:900">${signo}${Math.round(diff).toLocaleString('es-MX')} u (${signo}${pct}%)</span>`;
+                }
+                const filtros = [];
+                if(puntosState.filtroVend){ const v = FACT_DIA_VENDEDORES.find(x=>x.clave===puntosState.filtroVend); if(v) filtros.push('vendedor: '+v.nombre); }
+                if(puntosState.filtroTienda) filtros.push('tienda: '+puntosState.filtroTienda);
+                if(puntosState.filtroDesc) filtros.push('descripción contiene: '+puntosState.filtroDesc);
+                if(filtros.length) txt += '<br>' + filtros.join(' · ');
+                resEl.innerHTML = txt;
+            }
+        }
         function themeColors(){
             const cs=getComputedStyle(document.documentElement);
             return { txt:cs.getPropertyValue('--text').trim(), grid:cs.getPropertyValue('--border').trim(), muted:cs.getPropertyValue('--muted').trim() };
@@ -1247,16 +1420,79 @@
             </div>
 
             <!-- Top vendedores (barras horizontales) -->
-            <div class="surface rounded-2xl p-4 mb-8">
+            <div class="surface rounded-2xl p-4 mb-5">
                 <p class="text-[13px] font-black uppercase txt tracking-tight">Top vendedores · ${vLbl} · ${yr}</p>
                 ${vChips}
                 <p class="text-[10px] muted font-bold mb-3">Los 10 mayores del año seleccionado.</p>
                 <div style="position:relative;height:360px"><canvas id="chVendors"></canvas></div>
+            </div>
+
+            <!-- ======== NUEVO: Puntos por línea de producto (campallante + campaauto) ======== -->
+            <div class="surface rounded-2xl p-4 mb-8" style="border-left:5px solid #a855f7">
+                <div class="flex items-center justify-between flex-wrap gap-2 mb-2">
+                    <div>
+                        <p class="text-[13px] font-black uppercase txt tracking-tight"><i class="fas fa-chart-scatter mr-1" style="color:#a855f7"></i>Desenvolvimiento por línea · puntos mes a mes</p>
+                        <p class="text-[10px] muted font-bold">Unidades facturadas de la línea seleccionada, con comparativo año contra año y filtros por vendedor, tienda y descripción.</p>
+                    </div>
+                </div>
+                <div id="puntos-controles" class="mb-3">
+                    <p class="text-[11px] font-black uppercase tracking-widest muted mb-1">Línea de producto</p>
+                    <div class="flex flex-wrap gap-1 mb-3">
+                        <button onclick="setPuntosCat('acum')" class="px-3 py-1.5 rounded-lg text-[10px] font-black uppercase" style="background:${puntosState.filtroCat==='acum'?'#3aa6ff':'var(--surface-2)'};color:${puntosState.filtroCat==='acum'?'#fff':'var(--txt)'}">🔋 Acumuladores</button>
+                        <button onclick="setPuntosCat('lub')" class="px-3 py-1.5 rounded-lg text-[10px] font-black uppercase" style="background:${puntosState.filtroCat==='lub'?'#0891b2':'var(--surface-2)'};color:${puntosState.filtroCat==='lub'?'#fff':'var(--txt)'}">🛢 Lubricantes</button>
+                        <button onclick="setPuntosCat('moto')" class="px-3 py-1.5 rounded-lg text-[10px] font-black uppercase" style="background:${puntosState.filtroCat==='moto'?'#dc2626':'var(--surface-2)'};color:${puntosState.filtroCat==='moto'?'#fff':'var(--txt)'}">🏍 Motobaterías</button>
+                        <button onclick="setPuntosCat('filt')" class="px-3 py-1.5 rounded-lg text-[10px] font-black uppercase" style="background:${puntosState.filtroCat==='filt'?'#16a34a':'var(--surface-2)'};color:${puntosState.filtroCat==='filt'?'#fff':'var(--txt)'}">🧪 Filtros</button>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
+                        <div>
+                            <p class="text-[10px] font-black muted uppercase mb-1">Vendedor</p>
+                            <select id="selPuntosVend" onchange="setPuntosVend(this.value)" class="themed p-2 rounded-xl font-black text-[11px] w-full">
+                                <option value="__all__" ${!puntosState.filtroVend?'selected':''}>Todos</option>
+                                ${FACT_DIA_VENDEDORES.map(v=>`<option value="${v.clave}" ${puntosState.filtroVend===v.clave?'selected':''}>${v.nombre} (${v.tienda})</option>`).join('')}
+                            </select>
+                        </div>
+                        <div>
+                            <p class="text-[10px] font-black muted uppercase mb-1">Tienda / Zona</p>
+                            <select id="selPuntosTienda" onchange="setPuntosTienda(this.value)" class="themed p-2 rounded-xl font-black text-[11px] w-full">
+                                <option value="__all__" ${!puntosState.filtroTienda?'selected':''}>Todas</option>
+                                ${[...new Set(FACT_DIA_VENDEDORES.map(v=>v.tienda))].map(t=>`<option value="${t}" ${puntosState.filtroTienda===t?'selected':''}>${t}</option>`).join('')}
+                            </select>
+                        </div>
+                        <div>
+                            <p class="text-[10px] font-black muted uppercase mb-1">Año de referencia</p>
+                            <select id="selPuntosAnioRef" onchange="setPuntosAnioRef(this.value)" class="themed p-2 rounded-xl font-black text-[11px] w-full">
+                                ${(puntosState.anios||[]).map(a=>`<option value="${a}" ${puntosState.anioRef===a?'selected':''}>${a}</option>`).join('')}
+                            </select>
+                        </div>
+                        <div>
+                            <p class="text-[10px] font-black muted uppercase mb-1">Comparar vs</p>
+                            <select id="selPuntosAnioVs" onchange="setPuntosAnioVs(this.value)" class="themed p-2 rounded-xl font-black text-[11px] w-full">
+                                <option value="__none__" ${!puntosState.anioVs?'selected':''}>— Sin comparar —</option>
+                                ${(puntosState.anios||[]).map(a=>`<option value="${a}" ${puntosState.anioVs===a?'selected':''}>${a}</option>`).join('')}
+                            </select>
+                        </div>
+                    </div>
+                    <div>
+                        <p class="text-[10px] font-black muted uppercase mb-1">Buscar en descripción del producto (ej. "15W40", "LTH", "HIDRAULICO")</p>
+                        <input id="inpPuntosDesc" type="text" oninput="setPuntosDesc(this.value)" value="${(puntosState.filtroDesc||'').replace(/"/g,'&quot;')}" placeholder="Palabra parcial a buscar..." class="themed p-2 rounded-xl text-[11px] w-full" style="border:1px solid var(--surface-2)">
+                    </div>
+                </div>
+                ${puntosState.rawRows ? '' : '<div class="text-center p-6 muted text-[11px]"><div class="w-8 h-8 border-4 rounded-full animate-spin mx-auto mb-3" style="border-color:#a855f7;border-top-color:transparent"></div>Cargando datos de campallante + campaauto...</div>'}
+                <div style="position:relative;height:340px"><canvas id="chPuntos"></canvas></div>
+                <p id="puntos-resumen" class="text-[10px] muted mt-2 text-center"></p>
             </div>`;
             document.getElementById('content-area').innerHTML = html;
             window.scrollTo(0,0);
             destroyCharts();
             buildCharts();
+            // Cargar datos del nuevo módulo en background y dibujar cuando lleguen
+            if(!puntosState.rawRows && !puntosState.loading){
+                cargarPuntosData().then(ok=>{
+                    if(ok) renderGraficas(); // redibujar con datos
+                });
+            } else if(puntosState.rawRows) {
+                buildChartPuntos();
+            }
         }
 
         function backFromGraficas(){ destroyCharts(); renderMainMenu(); }
@@ -1342,6 +1578,8 @@
                     plugins:{ legend:{display:false}, tooltip:{callbacks:{label:c=> vIsImp ? ' $'+f(c.parsed.x) : ' '+f(c.parsed.x)+' u'}} },
                     scales:{ x:{grid:{color:tc.grid}, ticks:{callback:v=> vIsImp ? '$'+(v/1000000).toFixed(1)+'M' : f(v)}}, y:{grid:{display:false}, ticks:{font:{weight:'700',size:10}}} } }
             });
+            // Nueva gráfica de puntos por línea de producto (si ya hay data cargada)
+            if(puntosState.rawRows) buildChartPuntos();
         }
 
         /* ===================== MÓDULO CONCURSO LUBRICANTES ===================== */
