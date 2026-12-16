@@ -2580,8 +2580,8 @@
         // Clientes recién agregados a cada mes (se subrayan en amarillo en la tabla
         // para que César los identifique rápido). Agregar/quitar códigos según necesidad.
         const CLIENTES_NUEVOS = {
-            'SEPTIEMBRE': new Set(),
-            'OCTUBRE':    new Set()
+            'SEPTIEMBRE': new Set(['000762','000100','009277','009270','009732']),
+            'OCTUBRE':    new Set(['000762','000100','009277','009732','001947','002186'])
         };
 
         // Meses en los que SOLO se cuentan piezas que llevaron descuento adicional (MONTOAPOYO > 0).
@@ -3135,10 +3135,9 @@
                         const p = r.objTot>0 ? Math.round(r.realTot/r.objTot*100) : 0;
                         const esNuevo = nuevosMes.has(r.codCliente);
                         const bgStyle = esNuevo ? ' style="background:linear-gradient(90deg,rgba(250,204,21,.35),rgba(250,204,21,.18));border-left:3px solid #facc15"' : '';
-                        const nuevoBadge = esNuevo ? ' <span style="background:#facc15;color:#78350f;font-size:8px;font-weight:900;padding:1px 5px;border-radius:4px;margin-left:4px;letter-spacing:.5px">NUEVO</span>' : '';
                         return `
                         <tr${bgStyle}>
-                          <td class="ea-jul26-name">${r.nombre}${nuevoBadge}<br><span style="font-size:9px;color:#7cc4ff;letter-spacing:.5px">COD ${r.codCliente}</span></td>
+                          <td class="ea-jul26-name">${r.nombre}<br><span style="font-size:9px;color:#7cc4ff;letter-spacing:.5px">COD ${r.codCliente}</span></td>
                           <td class="ea-jul26-gs">${r.objTot}</td>
                           <td>${r.realTot||'—'}</td>
                           <td class="ea-jul26-p ${pctCol(p)}">${r.objTot>0?p+'%':'—'}</td>
@@ -3182,10 +3181,9 @@
                     return orgRow + rowsOrg.map(r=>{
                         const esNuevoD = nuevosMesD.has(r.codCliente);
                         const bgStyleD = esNuevoD ? ' style="background:linear-gradient(90deg,rgba(250,204,21,.35),rgba(250,204,21,.18));border-left:3px solid #facc15"' : '';
-                        const nuevoBadgeD = esNuevoD ? ' <span style="background:#facc15;color:#78350f;font-size:8px;font-weight:900;padding:1px 5px;border-radius:4px;margin-left:4px;letter-spacing:.5px">NUEVO</span>' : '';
                         return `
                         <tr${bgStyleD}>
-                          <td class="ea-jul26-name">${r.nombre}${nuevoBadgeD}<br><span style="font-size:9px;color:#7cc4ff;letter-spacing:.5px">COD ${r.codCliente}</span></td>
+                          <td class="ea-jul26-name">${r.nombre}<br><span style="font-size:9px;color:#7cc4ff;letter-spacing:.5px">COD ${r.codCliente}</span></td>
                           ${pctCell(r.obj.PREMIUM, r.real.PREMIUM)}
                           ${pctCell(r.obj.AGM, r.real.AGM)}
                           ${pctCell(r.obj.ESTANDAR, r.real.ESTANDAR)}
