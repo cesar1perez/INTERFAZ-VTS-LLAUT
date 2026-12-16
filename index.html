@@ -2011,11 +2011,40 @@
         //    accion: función a llamar al hacer clic (ej: 'renderCampania()')
         //    link: URL externa (alternativa a accion)
         const ESTRATEGIAS_POR_MES = {
+            'NOVIEMBRE 2026': [
+                {
+                    producto:'Acumuladores', color:'#3aa6ff', icono:'fa-car-battery',
+                    titulo:'Recuperación de venta de Acumuladores',
+                    estado:'ACTIVA', periodo:'1 – 30 nov 2026 · 4 clientes selectos',
+                    descripcion:'Campaña mensual dirigida a 4 clientes clave (uno en Autoeléctrica Roma y tres en Tulancingo). Ventas leídas en vivo del Google Sheet filtradas solo por noviembre. Objetivos todos en línea Estándar.',
+                    puntos:[
+                        'IRVING ARIEL GRANILLO · 176 estándar',
+                        'FOSADO CUEVAS SALOMON · 140 estándar',
+                        'MOTA CORTES JOSE JAIME · 70 estándar',
+                        'XIMENA OROZCO GONZALEZ · 200 estándar (Auto Roma)'
+                    ],
+                    linkLabel:'Ver seguimiento del mes',
+                    accion:"renderCampaniaAgo('NOVIEMBRE')"
+                },
+                {
+                    producto:'Promociones', color:'#0891b2', icono:'fa-tags',
+                    titulo:'Promociones del Mes · Noviembre 2026',
+                    estado:'ACTIVA', periodo:'Noviembre 2026 · Tulancingo y Poza Rica',
+                    descripcion:'Promociones vigentes para venta mayoreo de motobatería, lubricante y pila alcalina LTH, tanto para Llanterama Tulancingo como Llanterama Poza Rica.',
+                    puntos:[
+                        'Motobatería: bonificación por volumen + aceite 4T LTH gratis',
+                        'Lubricante: bonificaciones por 10 y 15 cajas/cubetas + precio especial cubeta 19L',
+                        'Pila alcalina LTH: lista de precios vigente'
+                    ],
+                    linkLabel:'Ver promociones (Tulancingo y Poza Rica)',
+                    accion:'renderPromosAgosto()'
+                }
+            ],
             'OCTUBRE 2026': [
                 {
                     producto:'Acumuladores', color:'#3aa6ff', icono:'fa-car-battery',
                     titulo:'Recuperación de venta de Acumuladores',
-                    estado:'ACTIVA', periodo:'1 – 31 oct 2026 · 4 clientes selectos',
+                    estado:'CERRADA', periodo:'1 – 31 oct 2026 · 4 clientes selectos',
                     descripcion:'Campaña mensual dirigida a 4 clientes clave (uno en Autoeléctrica Roma y tres en Tulancingo). Ventas leídas en vivo del Google Sheet filtradas solo por el mes en curso. Objetivos todos en línea Estándar.',
                     puntos:[
                         'IRVING ARIEL GRANILLO · 176 estándar',
@@ -2029,7 +2058,7 @@
                 {
                     producto:'Promociones', color:'#0891b2', icono:'fa-tags',
                     titulo:'Promociones del Mes · Octubre 2026',
-                    estado:'ACTIVA', periodo:'Octubre 2026 · Tulancingo y Poza Rica',
+                    estado:'CERRADA', periodo:'Octubre 2026 · Tulancingo y Poza Rica',
                     descripcion:'Promociones vigentes para venta mayoreo de motobatería, lubricante y pila alcalina LTH, tanto para Llanterama Tulancingo como Llanterama Poza Rica.',
                     puntos:[
                         'Motobatería: bonificación por volumen + aceite 4T LTH gratis',
@@ -2190,11 +2219,11 @@
             let entries = Object.entries(ESTRATEGIAS_POR_MES);
             if(isPZ){
                 // Solo el mes actual (octubre) y sin el concurso de lubricantes
-                entries = entries.filter(([mes])=>mes==='OCTUBRE 2026').map(([mes,arr])=>[mes, arr.filter(s=>s.accion!=='renderConcurso()')]);
+                entries = entries.filter(([mes])=>mes==='NOVIEMBRE 2026').map(([mes,arr])=>[mes, arr.filter(s=>s.accion!=='renderConcurso()')]);
             }
             // Orden: octubre primero (más reciente), luego septiembre, agosto y julio
             const secciones = entries.map(([mes,arr], idx)=>{
-                const esActual = mes === 'OCTUBRE 2026';
+                const esActual = mes === 'NOVIEMBRE 2026';
                 const [mesN, anio] = mes.split(' ');
                 const separadorTop = idx>0 ? '<div style="height:32px"></div>' : '';
                 return `
@@ -2500,16 +2529,24 @@
                 {codCliente:'000294', nombre:'FOSADO CUEVAS SALOMON',                         org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:140, VALUE:0}},
                 {codCliente:'007498', nombre:'MOTA CORTES JOSE JAIME',                        org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:70,  VALUE:0}},
                 {codCliente:'002199', nombre:'XIMENA OROZCO GONZALEZ',                        org:'AUTO_ROMA',  obj:{PREMIUM:0, AGM:0, ESTANDAR:200, VALUE:0}}
+            ],
+            // Lista de clientes NOVIEMBRE 2026 (misma base que octubre; actualizar aquí si cambian)
+            clientesNoviembre: [
+                {codCliente:'005955', nombre:'IRVING ARIEL GRANILLO GARRIDO',                 org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:176, VALUE:0}},
+                {codCliente:'000294', nombre:'FOSADO CUEVAS SALOMON',                         org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:140, VALUE:0}},
+                {codCliente:'007498', nombre:'MOTA CORTES JOSE JAIME',                        org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:70,  VALUE:0}},
+                {codCliente:'002199', nombre:'XIMENA OROZCO GONZALEZ',                        org:'AUTO_ROMA',  obj:{PREMIUM:0, AGM:0, ESTANDAR:200, VALUE:0}}
             ]
         };
         // Getter dinámico: elige la lista de clientes correcta según el mes filtrado.
-        // Si no hay filtro, por defecto usa la lista de OCTUBRE (mes actual).
+        // Si no hay filtro, por defecto usa la lista de NOVIEMBRE (mes actual).
         Object.defineProperty(CAMPANIA_AGO_CONFIG, 'clientes', {
             get: function(){
-                const filt = (typeof campAgoState !== 'undefined' && campAgoState && campAgoState.filtroMes) ? campAgoState.filtroMes.label : 'OCTUBRE';
+                const filt = (typeof campAgoState !== 'undefined' && campAgoState && campAgoState.filtroMes) ? campAgoState.filtroMes.label : 'NOVIEMBRE';
                 const lista = (filt === 'AGOSTO') ? this.clientesAgosto
                             : (filt === 'SEPTIEMBRE') ? this.clientesSeptiembre
-                            : this.clientesOctubre;
+                            : (filt === 'OCTUBRE') ? this.clientesOctubre
+                            : this.clientesNoviembre;
                 const m = this.mesesAcumulados || 1;
                 return lista.map(c => ({
                     ...c,
@@ -2588,7 +2625,8 @@
             'SEPTIEMBRE': {
                 // (vacío) Se retiraron TECNOLOGIA y XIMENA de la lista de septiembre; su override queda deshabilitado.
             },
-            'OCTUBRE': {}
+            'OCTUBRE': {},
+            'NOVIEMBRE': {}
         };
 
         // Helper: parsea la columna 'Fecha' (columna O de las hojas) y devuelve mes (1-12) y año.
@@ -2712,7 +2750,7 @@
             // Aplicar overrides ficticios (cifras adicionales fijas para clientes específicos).
             // Solo se aplican si el cliente está en la lista del mes activo — y además buscamos
             // el bloque de overrides del mes activo, para que cada mes tenga sus propios ficticios.
-            const mesActivoLabel = (filtroMes && filtroMes.label) ? filtroMes.label : ((typeof campAgoState !== 'undefined' && campAgoState && campAgoState.filtroMes && campAgoState.filtroMes.label) ? campAgoState.filtroMes.label : 'OCTUBRE');
+            const mesActivoLabel = (filtroMes && filtroMes.label) ? filtroMes.label : ((typeof campAgoState !== 'undefined' && campAgoState && campAgoState.filtroMes && campAgoState.filtroMes.label) ? campAgoState.filtroMes.label : 'NOVIEMBRE');
             const overridesMes = OVERRIDES_CAMPANIA[mesActivoLabel] || {};
             const codsDelMes = new Set(CAMPANIA_AGO_CONFIG.clientes.map(c=>c.codCliente));
             for(const cod in overridesMes){
@@ -2739,7 +2777,7 @@
             const hayApi = !!(cfg.csvUrls && cfg.csvUrls.TULANCINGO);
 
             // Normalizar filtro a objeto {mes,anio}. Si no viene, default = OCTUBRE (mes actual).
-            const MESES = { 'AGOSTO':8, 'SEPTIEMBRE':9, 'OCTUBRE':10 };
+            const MESES = { 'AGOSTO':8, 'SEPTIEMBRE':9, 'OCTUBRE':10, 'NOVIEMBRE':11 };
             const mesFinal = mesFiltro || 'OCTUBRE';
             const filtroObj = MESES[mesFinal] ? {mes:MESES[mesFinal], anio:2026, label:mesFinal} : null;
             // Guardar en estado global para que las demás funciones sepan el mes activo
