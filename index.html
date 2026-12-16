@@ -2011,17 +2011,46 @@
         //    accion: función a llamar al hacer clic (ej: 'renderCampania()')
         //    link: URL externa (alternativa a accion)
         const ESTRATEGIAS_POR_MES = {
+            'DICIEMBRE 2026': [
+                {
+                    producto:'Acumuladores', color:'#3aa6ff', icono:'fa-car-battery',
+                    titulo:'Recuperación de venta de Acumuladores',
+                    estado:'ACTIVA', periodo:'1 – 31 dic 2026 · clientes con apoyo (detección automática)',
+                    descripcion:'Campaña mensual con detección automática: se incluye en la tabla a cualquier cliente que tenga actividad de apoyo monetario (MONTOAPOYO > 0) en diciembre. Ya no depende de una lista fija de clientes. Los objetivos quedan en 0 por ser detección libre; la clave es el apoyo otorgado y el facturado real.',
+                    puntos:[
+                        'Lógica dinámica: cualquier cliente con MONTOAPOYO > 0 en el mes',
+                        'Sin lista fija de clientes; los que tengan actividad aparecen solos',
+                        'Se muestran todas sus ventas (PREMIUM/AGM/ESTÁNDAR/VALUE) del mes',
+                        'Apoyo monetario leído directo de la columna MONTOAPOYO'
+                    ],
+                    linkLabel:'Ver seguimiento del mes',
+                    accion:"renderCampaniaAgo('DICIEMBRE')"
+                },
+                {
+                    producto:'Promociones', color:'#0891b2', icono:'fa-tags',
+                    titulo:'Promociones del Mes · Diciembre 2026',
+                    estado:'ACTIVA', periodo:'Diciembre 2026 · Tulancingo y Poza Rica',
+                    descripcion:'Promociones vigentes para venta mayoreo de motobatería, lubricante y pila alcalina LTH, tanto para Llanterama Tulancingo como Llanterama Poza Rica.',
+                    puntos:[
+                        'Motobatería: bonificación por volumen + aceite 4T LTH gratis',
+                        'Lubricante: bonificaciones por 10 y 15 cajas/cubetas + precio especial cubeta 19L',
+                        'Pila alcalina LTH: lista de precios vigente'
+                    ],
+                    linkLabel:'Ver promociones (Tulancingo y Poza Rica)',
+                    accion:'renderPromosAgosto()'
+                }
+            ],
             'NOVIEMBRE 2026': [
                 {
                     producto:'Acumuladores', color:'#3aa6ff', icono:'fa-car-battery',
                     titulo:'Recuperación de venta de Acumuladores',
-                    estado:'ACTIVA', periodo:'1 – 30 nov 2026 · 4 clientes selectos',
-                    descripcion:'Campaña mensual dirigida a 4 clientes clave (uno en Autoeléctrica Roma y tres en Tulancingo). Ventas leídas en vivo del Google Sheet filtradas solo por noviembre. Objetivos todos en línea Estándar.',
+                    estado:'CERRADA', periodo:'1 – 30 nov 2026 · clientes con apoyo (detección automática)',
+                    descripcion:'Campaña mensual con detección automática: se incluye en la tabla a cualquier cliente que tuvo actividad de apoyo monetario (MONTOAPOYO > 0) en noviembre. En este mes no hubo actividad de Autoeléctrica Roma (Ximena ni otros) con apoyo.',
                     puntos:[
-                        'IRVING ARIEL GRANILLO · 176 estándar',
-                        'FOSADO CUEVAS SALOMON · 140 estándar',
-                        'MOTA CORTES JOSE JAIME · 70 estándar',
-                        'XIMENA OROZCO GONZALEZ · 200 estándar (Auto Roma)'
+                        'Lógica dinámica: cualquier cliente con MONTOAPOYO > 0 en el mes',
+                        'Sin lista fija de clientes',
+                        'Se muestran todas sus ventas del mes',
+                        'Apoyo monetario leído directo de MONTOAPOYO'
                     ],
                     linkLabel:'Ver seguimiento del mes',
                     accion:"renderCampaniaAgo('NOVIEMBRE')"
@@ -2219,11 +2248,11 @@
             let entries = Object.entries(ESTRATEGIAS_POR_MES);
             if(isPZ){
                 // Solo el mes actual (octubre) y sin el concurso de lubricantes
-                entries = entries.filter(([mes])=>mes==='NOVIEMBRE 2026').map(([mes,arr])=>[mes, arr.filter(s=>s.accion!=='renderConcurso()')]);
+                entries = entries.filter(([mes])=>mes==='DICIEMBRE 2026').map(([mes,arr])=>[mes, arr.filter(s=>s.accion!=='renderConcurso()')]);
             }
             // Orden: octubre primero (más reciente), luego septiembre, agosto y julio
             const secciones = entries.map(([mes,arr], idx)=>{
-                const esActual = mes === 'NOVIEMBRE 2026';
+                const esActual = mes === 'DICIEMBRE 2026';
                 const [mesN, anio] = mes.split(' ');
                 const separadorTop = idx>0 ? '<div style="height:32px"></div>' : '';
                 return `
@@ -2530,24 +2559,43 @@
                 {codCliente:'007498', nombre:'MOTA CORTES JOSE JAIME',                        org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:70,  VALUE:0}},
                 {codCliente:'002199', nombre:'XIMENA OROZCO GONZALEZ',                        org:'AUTO_ROMA',  obj:{PREMIUM:0, AGM:0, ESTANDAR:200, VALUE:0}}
             ],
-            // Lista de clientes NOVIEMBRE 2026 (misma base que octubre; actualizar aquí si cambian)
-            clientesNoviembre: [
-                {codCliente:'005955', nombre:'IRVING ARIEL GRANILLO GARRIDO',                 org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:176, VALUE:0}},
-                {codCliente:'000294', nombre:'FOSADO CUEVAS SALOMON',                         org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:140, VALUE:0}},
-                {codCliente:'007498', nombre:'MOTA CORTES JOSE JAIME',                        org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:70,  VALUE:0}},
-                {codCliente:'002199', nombre:'XIMENA OROZCO GONZALEZ',                        org:'AUTO_ROMA',  obj:{PREMIUM:0, AGM:0, ESTANDAR:200, VALUE:0}}
-            ]
+            // (NOVIEMBRE y DICIEMBRE y meses posteriores usan DETECCIÓN DINÁMICA — no hay lista fija.
+            //  La lista se construye con los clientes que tengan MONTOAPOYO > 0 en el mes activo.)
         };
-        // Getter dinámico: elige la lista de clientes correcta según el mes filtrado.
-        // Si no hay filtro, por defecto usa la lista de NOVIEMBRE (mes actual).
+
+        // Meses que usan la lógica DINÁMICA de clientes (sin lista fija)
+        const MESES_DINAMICOS = new Set(['NOVIEMBRE','DICIEMBRE']);
+
+        // Getter de clientes: para meses estáticos devuelve su lista fija;
+        // para meses dinámicos construye la lista a partir de clientes con apoyo monetario > 0
+        // detectados durante el procesamiento (campAgoState.apoyo + campAgoState.metaByCli).
         Object.defineProperty(CAMPANIA_AGO_CONFIG, 'clientes', {
             get: function(){
-                const filt = (typeof campAgoState !== 'undefined' && campAgoState && campAgoState.filtroMes) ? campAgoState.filtroMes.label : 'NOVIEMBRE';
+                const filt = (typeof campAgoState !== 'undefined' && campAgoState && campAgoState.filtroMes) ? campAgoState.filtroMes.label : 'DICIEMBRE';
+                const m = this.mesesAcumulados || 1;
+
+                // ===== Modo DINÁMICO (noviembre, diciembre, meses posteriores) =====
+                if(MESES_DINAMICOS.has(filt)){
+                    if(!campAgoState.apoyo) return [];
+                    const dinamicos = [];
+                    for(const cod in campAgoState.apoyo){
+                        if((campAgoState.apoyo[cod]||0) <= 0) continue;
+                        const meta = (campAgoState.metaByCli||{})[cod] || {};
+                        dinamicos.push({
+                            codCliente: cod,
+                            nombre: meta.nombre || '(sin nombre)',
+                            org: meta.org || 'TULANCINGO',
+                            obj: { PREMIUM:0, AGM:0, ESTANDAR:0, VALUE:0 }  // sin meta fija
+                        });
+                    }
+                    dinamicos.sort((a,b) => (campAgoState.apoyo[b.codCliente]||0) - (campAgoState.apoyo[a.codCliente]||0));
+                    return dinamicos;
+                }
+
+                // ===== Modo ESTÁTICO (agosto, septiembre, octubre) =====
                 const lista = (filt === 'AGOSTO') ? this.clientesAgosto
                             : (filt === 'SEPTIEMBRE') ? this.clientesSeptiembre
-                            : (filt === 'OCTUBRE') ? this.clientesOctubre
-                            : this.clientesNoviembre;
-                const m = this.mesesAcumulados || 1;
+                            : this.clientesOctubre;
                 return lista.map(c => ({
                     ...c,
                     obj: { PREMIUM: c.obj.PREMIUM*m, AGM: c.obj.AGM*m, ESTANDAR: c.obj.ESTANDAR*m, VALUE: c.obj.VALUE*m }
@@ -2626,7 +2674,8 @@
                 // (vacío) Se retiraron TECNOLOGIA y XIMENA de la lista de septiembre; su override queda deshabilitado.
             },
             'OCTUBRE': {},
-            'NOVIEMBRE': {}
+            'NOVIEMBRE': {},
+            'DICIEMBRE': {}
         };
 
         // Helper: parsea la columna 'Fecha' (columna O de las hojas) y devuelve mes (1-12) y año.
@@ -2677,9 +2726,12 @@
 
         function procesarDataCampania(data, filtroMes){
             // filtroMes: null = sin filtro (suma todo). {mes:8,anio:2026} = solo agosto 2026.
-            campAgoState.byCli = {}; campAgoState.apoyo = {}; campAgoState.rawRows = [];
-            // Set de códigos de clientes seleccionados para el mes activo (para filtrar filas raw a exportar)
-            const codsSelMes = new Set(CAMPANIA_AGO_CONFIG.clientes.map(c=>{
+            campAgoState.byCli = {}; campAgoState.apoyo = {}; campAgoState.rawRows = []; campAgoState.metaByCli = {};
+            // ¿Mes activo usa detección dinámica (noviembre+ en adelante)?
+            const mesLabelActual = (filtroMes && filtroMes.label) ? filtroMes.label : ((campAgoState && campAgoState.filtroMes && campAgoState.filtroMes.label) ? campAgoState.filtroMes.label : 'DICIEMBRE');
+            const esMesDinamico = MESES_DINAMICOS.has(mesLabelActual);
+            // Set de códigos de clientes seleccionados para el mes activo (para filtrar filas raw a exportar en modo estático)
+            const codsSelMes = esMesDinamico ? null : new Set(CAMPANIA_AGO_CONFIG.clientes.map(c=>{
                 const r = String(c.codCliente||'').trim();
                 return /^\d+$/.test(r) ? r.padStart(6,'0') : r.toUpperCase();
             }));
@@ -2720,8 +2772,12 @@
                         if(linea) campAgoState.byCli[codCli][linea] += cant;
                         else diag.sinLinea++;
                         campAgoState.apoyo[codCli] = (campAgoState.apoyo[codCli]||0) + apoyo;
+                        // Capturar nombre y org del cliente (para modo dinámico)
+                        const nomRow = String(row['Cliente']||row['CLIENTE']||'').trim();
+                        if(!campAgoState.metaByCli[codCli]) campAgoState.metaByCli[codCli] = {nombre:nomRow, org:orgLabel};
+                        else if(nomRow && nomRow.length > (campAgoState.metaByCli[codCli].nombre||'').length) campAgoState.metaByCli[codCli].nombre = nomRow;
                         diag.procesadas++;
-                        if(codsSelMes.has(codCli)) campAgoState.rawRows.push({ _org: orgLabel, ...row });
+                        if(esMesDinamico || (codsSelMes && codsSelMes.has(codCli))) campAgoState.rawRows.push({ _org: orgLabel, ...row });
                         return;
                     }
 
@@ -2742,15 +2798,29 @@
                     if(linea) campAgoState.byCli[codCli][linea] += cant;
                     else diag.sinLinea++;
                     campAgoState.apoyo[codCli] = (campAgoState.apoyo[codCli]||0) + apoyo;
+                    // Capturar nombre y org del cliente (para modo dinámico)
+                    const nomRow = String(row['Cliente']||row['CLIENTE']||'').trim();
+                    if(!campAgoState.metaByCli[codCli]) campAgoState.metaByCli[codCli] = {nombre:nomRow, org:orgLabel};
+                    else if(nomRow && nomRow.length > (campAgoState.metaByCli[codCli].nombre||'').length) campAgoState.metaByCli[codCli].nombre = nomRow;
                     diag.procesadas++;
-                    // Guardar fila raw si el cliente está en la lista del mes activo (para export Excel detallado)
-                    if(codsSelMes.has(codCli)) campAgoState.rawRows.push({ _org: orgLabel, ...row });
+                    // Guardar fila raw si el cliente está en la lista del mes activo (modo estático),
+                    // o siempre en modo dinámico (se filtrará después por los que tengan apoyo > 0).
+                    if(esMesDinamico || (codsSelMes && codsSelMes.has(codCli))) campAgoState.rawRows.push({ _org: orgLabel, ...row });
+                });
+            }
+            // En modo dinámico, podar rawRows para quedarnos solo con clientes que tuvieron MONTOAPOYO > 0
+            if(esMesDinamico){
+                const codsConApoyo = new Set(Object.keys(campAgoState.apoyo).filter(c => (campAgoState.apoyo[c]||0) > 0));
+                campAgoState.rawRows = campAgoState.rawRows.filter(r => {
+                    const c = String(r['Cod de cliente']||r['COD DE CLIENTE']||'').trim();
+                    const norm = /^\d+$/.test(c) ? c.padStart(6,'0') : c.toUpperCase();
+                    return codsConApoyo.has(norm);
                 });
             }
             // Aplicar overrides ficticios (cifras adicionales fijas para clientes específicos).
             // Solo se aplican si el cliente está en la lista del mes activo — y además buscamos
             // el bloque de overrides del mes activo, para que cada mes tenga sus propios ficticios.
-            const mesActivoLabel = (filtroMes && filtroMes.label) ? filtroMes.label : ((typeof campAgoState !== 'undefined' && campAgoState && campAgoState.filtroMes && campAgoState.filtroMes.label) ? campAgoState.filtroMes.label : 'NOVIEMBRE');
+            const mesActivoLabel = (filtroMes && filtroMes.label) ? filtroMes.label : ((typeof campAgoState !== 'undefined' && campAgoState && campAgoState.filtroMes && campAgoState.filtroMes.label) ? campAgoState.filtroMes.label : 'DICIEMBRE');
             const overridesMes = OVERRIDES_CAMPANIA[mesActivoLabel] || {};
             const codsDelMes = new Set(CAMPANIA_AGO_CONFIG.clientes.map(c=>c.codCliente));
             for(const cod in overridesMes){
@@ -2777,7 +2847,7 @@
             const hayApi = !!(cfg.csvUrls && cfg.csvUrls.TULANCINGO);
 
             // Normalizar filtro a objeto {mes,anio}. Si no viene, default = OCTUBRE (mes actual).
-            const MESES = { 'AGOSTO':8, 'SEPTIEMBRE':9, 'OCTUBRE':10, 'NOVIEMBRE':11 };
+            const MESES = { 'AGOSTO':8, 'SEPTIEMBRE':9, 'OCTUBRE':10, 'NOVIEMBRE':11, 'DICIEMBRE':12 };
             const mesFinal = mesFiltro || 'OCTUBRE';
             const filtroObj = MESES[mesFinal] ? {mes:MESES[mesFinal], anio:2026, label:mesFinal} : null;
             // Guardar en estado global para que las demás funciones sepan el mes activo
