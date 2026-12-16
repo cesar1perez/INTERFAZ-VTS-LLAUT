@@ -2566,6 +2566,20 @@
         // Meses que usan la lógica DINÁMICA de clientes (sin lista fija)
         const MESES_DINAMICOS = new Set(['NOVIEMBRE','DICIEMBRE']);
 
+        // Clientes EXCLUIDOS de la detección dinámica (venta mostrador, clientes internos,
+        // o clientes que explícitamente no deben aparecer en esta campaña).
+        // Agregar o quitar códigos aquí según se requiera. Se compara con el código
+        // normalizado a 6 dígitos (padStart) o uppercase para alfanuméricos.
+        const DINAMICO_EXCLUIDOS = new Set([
+            '000791', // REFACCIONARIA TREMA SA DE CV
+            '000005', // VENTAS MOSTRADOR GARANTIAS
+            '000000', // ( VENTA MOSTRADOR )
+            '002977', // AGUILAR NERY JOSE DE JESUS
+            '010542', // PEDRO HERNANDEZ PEREZ
+            '008970', // GABRIELA GUTIERREZ VENERO
+            '009257'  // CA¥ADA SOLIS JOSE LUIS
+        ]);
+
         // Getter de clientes: para meses estáticos devuelve su lista fija;
         // para meses dinámicos construye la lista a partir de clientes con apoyo monetario > 0
         // detectados durante el procesamiento (campAgoState.apoyo + campAgoState.metaByCli).
@@ -2580,6 +2594,7 @@
                     const dinamicos = [];
                     for(const cod in campAgoState.apoyo){
                         if((campAgoState.apoyo[cod]||0) <= 0) continue;
+                        if(DINAMICO_EXCLUIDOS.has(cod)) continue;   // lista negra (venta mostrador, internos, etc.)
                         const meta = (campAgoState.metaByCli||{})[cod] || {};
                         dinamicos.push({
                             codCliente: cod,
@@ -2809,8 +2824,9 @@
                 });
             }
             // En modo dinámico, podar rawRows para quedarnos solo con clientes que tuvieron MONTOAPOYO > 0
+            // y que NO estén en la lista de exclusión (venta mostrador, internos, etc.).
             if(esMesDinamico){
-                const codsConApoyo = new Set(Object.keys(campAgoState.apoyo).filter(c => (campAgoState.apoyo[c]||0) > 0));
+                const codsConApoyo = new Set(Object.keys(campAgoState.apoyo).filter(c => (campAgoState.apoyo[c]||0) > 0 && !DINAMICO_EXCLUIDOS.has(c)));
                 campAgoState.rawRows = campAgoState.rawRows.filter(r => {
                     const c = String(r['Cod de cliente']||r['COD DE CLIENTE']||'').trim();
                     const norm = /^\d+$/.test(c) ? c.padStart(6,'0') : c.toUpperCase();
