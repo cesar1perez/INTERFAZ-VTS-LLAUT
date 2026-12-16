@@ -2544,13 +2544,19 @@
                 // POZA RICA
                 {codCliente:'P01760', nombre:'TAPIA LEON MARIA GUADALUPE',                    org:'POZA_RICA',  obj:{PREMIUM:0, AGM:0,   ESTANDAR:72,  VALUE:0}}
             ],
-            // Lista de clientes SEPTIEMBRE 2026 (5 clientes selectos, todos objetivos ESTÁNDAR)
+            // Lista de clientes SEPTIEMBRE 2026 (clientes con actividad de descuento adicional
+            // en la recuperación de venta de acumuladores)
             clientesSeptiembre: [
                 // LLANTERAMA TULANCINGO
                 {codCliente:'005955', nombre:'IRVING ARIEL GRANILLO GARRIDO',                 org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:176, VALUE:0}},
                 {codCliente:'000294', nombre:'FOSADO CUEVAS SALOMON',                         org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:140, VALUE:0}},
                 {codCliente:'007498', nombre:'MOTA CORTES JOSE JAIME',                        org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:70,  VALUE:0}},
-                {codCliente:'000791', nombre:'REFACCIONARIA TREMA SA DE CV',                  org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:318, VALUE:0}}
+                {codCliente:'000791', nombre:'REFACCIONARIA TREMA SA DE CV',                  org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:318, VALUE:0}},
+                {codCliente:'000762', nombre:'ANGEL URIEL MENDEZ DELGADO',                    org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:40,  VALUE:0}},
+                {codCliente:'000100', nombre:'CARRE¥O ORTIZ EDUARDO ARTURO',                  org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:12,  VALUE:0}},
+                {codCliente:'009277', nombre:'EDUARDO ROMERO MORENO',                         org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:25,  VALUE:0}},
+                {codCliente:'009270', nombre:'PROVEEDORA DE LUBRICANTES',                     org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:15,  VALUE:0}},
+                {codCliente:'009732', nombre:'REFAMEX SUMINISTROS AUTOMOTRIC',                org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:100, VALUE:0}}
             ],
             // Lista de clientes OCTUBRE 2026 (clientes con actividad de descuento adicional
             // para la recuperación de venta de acumuladores, según captura compartida por César)
@@ -2570,6 +2576,13 @@
 
         // Meses que usan la lógica DINÁMICA de clientes (sin lista fija)
         const MESES_DINAMICOS = new Set(['NOVIEMBRE','DICIEMBRE']);
+
+        // Clientes recién agregados a cada mes (se subrayan en amarillo en la tabla
+        // para que César los identifique rápido). Agregar/quitar códigos según necesidad.
+        const CLIENTES_NUEVOS = {
+            'SEPTIEMBRE': new Set(['000762','000100','009277','009270','009732']),
+            'OCTUBRE':    new Set(['000762','000100','009277','009732','001947','002186'])
+        };
 
         // Meses en los que SOLO se cuentan piezas que llevaron descuento adicional (MONTOAPOYO > 0).
         // Octubre tiene lista estática de 8 clientes, pero cuenta igual: solo piezas con apoyo.
@@ -3117,11 +3130,15 @@
                     const rowsOrg = rows.filter(r=>r.org===o);
                     if(!rowsOrg.length) return '';
                     const orgRow = `<tr><td colspan="5" style="background:linear-gradient(135deg,rgba(58,166,255,.15),rgba(58,166,255,.05));color:#7cc4ff;font-weight:900;text-transform:uppercase;letter-spacing:1.5px;font-size:10.5px;padding:8px 12px;text-align:left"><i class="fas fa-warehouse mr-2"></i>${orgNombre[o]}</td></tr>`;
+                    const nuevosMes = CLIENTES_NUEVOS[filt.label] || new Set();
                     return orgRow + rowsOrg.map(r=>{
                         const p = r.objTot>0 ? Math.round(r.realTot/r.objTot*100) : 0;
+                        const esNuevo = nuevosMes.has(r.codCliente);
+                        const bgStyle = esNuevo ? ' style="background:linear-gradient(90deg,rgba(250,204,21,.35),rgba(250,204,21,.18));border-left:3px solid #facc15"' : '';
+                        const nuevoBadge = esNuevo ? ' <span style="background:#facc15;color:#78350f;font-size:8px;font-weight:900;padding:1px 5px;border-radius:4px;margin-left:4px;letter-spacing:.5px">NUEVO</span>' : '';
                         return `
-                        <tr>
-                          <td class="ea-jul26-name">${r.nombre}<br><span style="font-size:9px;color:#7cc4ff;letter-spacing:.5px">COD ${r.codCliente}</span></td>
+                        <tr${bgStyle}>
+                          <td class="ea-jul26-name">${r.nombre}${nuevoBadge}<br><span style="font-size:9px;color:#7cc4ff;letter-spacing:.5px">COD ${r.codCliente}</span></td>
                           <td class="ea-jul26-gs">${r.objTot}</td>
                           <td>${r.realTot||'—'}</td>
                           <td class="ea-jul26-p ${pctCol(p)}">${r.objTot>0?p+'%':'—'}</td>
@@ -3161,15 +3178,21 @@
                     const rowsOrg = rows.filter(r=>r.org===o);
                     if(!rowsOrg.length) return '';
                     const orgRow = `<tr><td colspan="15" style="background:linear-gradient(135deg,rgba(58,166,255,.15),rgba(58,166,255,.05));color:#7cc4ff;font-weight:900;text-transform:uppercase;letter-spacing:1.5px;font-size:10.5px;padding:8px 12px;text-align:left"><i class="fas fa-warehouse mr-2"></i>${orgNombre[o]}</td></tr>`;
-                    return orgRow + rowsOrg.map(r=>`
-                        <tr>
-                          <td class="ea-jul26-name">${r.nombre}<br><span style="font-size:9px;color:#7cc4ff;letter-spacing:.5px">COD ${r.codCliente}</span></td>
+                    const nuevosMesD = CLIENTES_NUEVOS[filt.label] || new Set();
+                    return orgRow + rowsOrg.map(r=>{
+                        const esNuevoD = nuevosMesD.has(r.codCliente);
+                        const bgStyleD = esNuevoD ? ' style="background:linear-gradient(90deg,rgba(250,204,21,.35),rgba(250,204,21,.18));border-left:3px solid #facc15"' : '';
+                        const nuevoBadgeD = esNuevoD ? ' <span style="background:#facc15;color:#78350f;font-size:8px;font-weight:900;padding:1px 5px;border-radius:4px;margin-left:4px;letter-spacing:.5px">NUEVO</span>' : '';
+                        return `
+                        <tr${bgStyleD}>
+                          <td class="ea-jul26-name">${r.nombre}${nuevoBadgeD}<br><span style="font-size:9px;color:#7cc4ff;letter-spacing:.5px">COD ${r.codCliente}</span></td>
                           ${pctCell(r.obj.PREMIUM, r.real.PREMIUM)}
                           ${pctCell(r.obj.AGM, r.real.AGM)}
                           ${pctCell(r.obj.ESTANDAR, r.real.ESTANDAR)}
                           ${pctCell(r.obj.VALUE, r.real.VALUE)}
                           <td class="ea-jul26-apo-c">${r.apoyo>0? '$'+r.apoyo.toLocaleString('es-MX',{minimumFractionDigits:2,maximumFractionDigits:2}) : '—'}</td>
-                        </tr>`).join('');
+                        </tr>`;
+                    }).join('');
                 }).join('');
                 const totRow = `
                     <tr class="ea-jul26-totrow">
