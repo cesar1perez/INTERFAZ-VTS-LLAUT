@@ -2552,12 +2552,17 @@
                 {codCliente:'007498', nombre:'MOTA CORTES JOSE JAIME',                        org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:70,  VALUE:0}},
                 {codCliente:'000791', nombre:'REFACCIONARIA TREMA SA DE CV',                  org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:318, VALUE:0}}
             ],
-            // Lista de clientes OCTUBRE 2026 (mismos clientes que septiembre, mismas metas base)
+            // Lista de clientes OCTUBRE 2026 (clientes con actividad de descuento adicional
+            // para la recuperación de venta de acumuladores, según captura compartida por César)
             clientesOctubre: [
-                {codCliente:'005955', nombre:'IRVING ARIEL GRANILLO GARRIDO',                 org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:176, VALUE:0}},
+                {codCliente:'000762', nombre:'ANGEL URIEL MENDEZ DELGADO',                    org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:40,  VALUE:0}},
+                {codCliente:'000100', nombre:'CARRE¥O ORTIZ EDUARDO ARTURO',                  org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:12,  VALUE:0}},
+                {codCliente:'009277', nombre:'EDUARDO ROMERO MORENO',                         org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:25,  VALUE:0}},
                 {codCliente:'000294', nombre:'FOSADO CUEVAS SALOMON',                         org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:140, VALUE:0}},
                 {codCliente:'007498', nombre:'MOTA CORTES JOSE JAIME',                        org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:70,  VALUE:0}},
-                {codCliente:'002199', nombre:'XIMENA OROZCO GONZALEZ',                        org:'AUTO_ROMA',  obj:{PREMIUM:0, AGM:0, ESTANDAR:200, VALUE:0}}
+                {codCliente:'009732', nombre:'REFAMEX SUMINISTROS AUTOMOTRIC',                org:'TULANCINGO', obj:{PREMIUM:0, AGM:0, ESTANDAR:100, VALUE:0}},
+                {codCliente:'001947', nombre:'JANETH GONZALEZ HERNANDEZ',                     org:'AUTO_ROMA',  obj:{PREMIUM:0, AGM:0, ESTANDAR:0,   VALUE:0}},
+                {codCliente:'002186', nombre:'JOSE ALBERTO PINEDA GUADARRAMA',                org:'AUTO_ROMA',  obj:{PREMIUM:0, AGM:0, ESTANDAR:0,   VALUE:0}}
             ],
             // (NOVIEMBRE y DICIEMBRE y meses posteriores usan DETECCIÓN DINÁMICA — no hay lista fija.
             //  La lista se construye con los clientes que tengan MONTOAPOYO > 0 en el mes activo.)
@@ -2565,6 +2570,10 @@
 
         // Meses que usan la lógica DINÁMICA de clientes (sin lista fija)
         const MESES_DINAMICOS = new Set(['NOVIEMBRE','DICIEMBRE']);
+
+        // Meses en los que SOLO se cuentan piezas que llevaron descuento adicional (MONTOAPOYO > 0).
+        // Octubre tiene lista estática de 8 clientes, pero cuenta igual: solo piezas con apoyo.
+        const MESES_SOLO_APOYO = new Set(['OCTUBRE','NOVIEMBRE','DICIEMBRE']);
 
         // Clientes EXCLUIDOS de la detección dinámica (venta mostrador, clientes internos,
         // o clientes que explícitamente no deben aparecer en esta campaña).
@@ -2785,6 +2794,7 @@
             // ¿Mes activo usa detección dinámica (noviembre+ en adelante)?
             const mesLabelActual = (filtroMes && filtroMes.label) ? filtroMes.label : ((campAgoState && campAgoState.filtroMes && campAgoState.filtroMes.label) ? campAgoState.filtroMes.label : 'DICIEMBRE');
             const esMesDinamico = MESES_DINAMICOS.has(mesLabelActual);
+            const esMesSoloApoyo = MESES_SOLO_APOYO.has(mesLabelActual);
             // Set de códigos de clientes seleccionados para el mes activo (para filtrar filas raw a exportar en modo estático)
             const codsSelMes = esMesDinamico ? null : new Set(CAMPANIA_AGO_CONFIG.clientes.map(c=>{
                 const r = String(c.codCliente||'').trim();
@@ -2850,10 +2860,11 @@
                     const cant = n(row['Cantidad'] || row['CANTIDAD']);
                     const apoyo = n(row['MONTOAPOYO'] || row['MontoApoyo'] || row['MONTO APOYO']);
                     if(!campAgoState.byCli[codCli]) campAgoState.byCli[codCli] = {PREMIUM:0, AGM:0, ESTANDAR:0, VALUE:0};
-                    // En modo dinámico solo contamos la cantidad si esa fila llevó descuento adicional
-                    // (MONTOAPOYO > 0). En modo estático contamos todas las ventas del cliente en el mes.
+                    // En meses de "solo apoyo" (OCT/NOV/DIC) solo contamos la cantidad si esa fila
+                    // llevó descuento adicional (MONTOAPOYO > 0). En meses previos contamos todas
+                    // las ventas del cliente en el mes.
                     if(linea){
-                        if(esMesDinamico){
+                        if(esMesSoloApoyo){
                             if(apoyo > 0) campAgoState.byCli[codCli][linea] += cant;
                         } else {
                             campAgoState.byCli[codCli][linea] += cant;
@@ -2866,11 +2877,16 @@
                     else if(nomRow && nomRow.length > (campAgoState.metaByCli[codCli].nombre||'').length) campAgoState.metaByCli[codCli].nombre = nomRow;
                     diag.procesadas++;
                     // Guardar fila raw si el cliente está en la lista del mes activo (modo estático),
-                    // o en modo dinámico solo si la fila tuvo apoyo > 0 (para que el export detalle coincida con la tabla).
+                    // o si es mes dinámico. Si es mes "solo apoyo" además filtramos filas con apoyo > 0
+                    // para que el export detalle coincida con la tabla.
                     if(esMesDinamico){
                         if(apoyo > 0) campAgoState.rawRows.push({ _org: orgLabel, ...row });
                     } else if(codsSelMes && codsSelMes.has(codCli)){
-                        campAgoState.rawRows.push({ _org: orgLabel, ...row });
+                        if(esMesSoloApoyo){
+                            if(apoyo > 0) campAgoState.rawRows.push({ _org: orgLabel, ...row });
+                        } else {
+                            campAgoState.rawRows.push({ _org: orgLabel, ...row });
+                        }
                     }
                 });
             }
