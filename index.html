@@ -2850,8 +2850,15 @@
                     const cant = n(row['Cantidad'] || row['CANTIDAD']);
                     const apoyo = n(row['MONTOAPOYO'] || row['MontoApoyo'] || row['MONTO APOYO']);
                     if(!campAgoState.byCli[codCli]) campAgoState.byCli[codCli] = {PREMIUM:0, AGM:0, ESTANDAR:0, VALUE:0};
-                    if(linea) campAgoState.byCli[codCli][linea] += cant;
-                    else diag.sinLinea++;
+                    // En modo dinámico solo contamos la cantidad si esa fila llevó descuento adicional
+                    // (MONTOAPOYO > 0). En modo estático contamos todas las ventas del cliente en el mes.
+                    if(linea){
+                        if(esMesDinamico){
+                            if(apoyo > 0) campAgoState.byCli[codCli][linea] += cant;
+                        } else {
+                            campAgoState.byCli[codCli][linea] += cant;
+                        }
+                    } else diag.sinLinea++;
                     campAgoState.apoyo[codCli] = (campAgoState.apoyo[codCli]||0) + apoyo;
                     // Capturar nombre y org del cliente (para modo dinámico)
                     const nomRow = String(row['Cliente']||row['CLIENTE']||'').trim();
@@ -2859,18 +2866,21 @@
                     else if(nomRow && nomRow.length > (campAgoState.metaByCli[codCli].nombre||'').length) campAgoState.metaByCli[codCli].nombre = nomRow;
                     diag.procesadas++;
                     // Guardar fila raw si el cliente está en la lista del mes activo (modo estático),
-                    // o siempre en modo dinámico (se filtrará después por los que tengan apoyo > 0).
-                    if(esMesDinamico || (codsSelMes && codsSelMes.has(codCli))) campAgoState.rawRows.push({ _org: orgLabel, ...row });
+                    // o en modo dinámico solo si la fila tuvo apoyo > 0 (para que el export detalle coincida con la tabla).
+                    if(esMesDinamico){
+                        if(apoyo > 0) campAgoState.rawRows.push({ _org: orgLabel, ...row });
+                    } else if(codsSelMes && codsSelMes.has(codCli)){
+                        campAgoState.rawRows.push({ _org: orgLabel, ...row });
+                    }
                 });
             }
-            // En modo dinámico, podar rawRows para quedarnos solo con clientes que tuvieron MONTOAPOYO > 0
-            // y que NO estén en la lista de exclusión (venta mostrador, internos, etc.).
+            // En modo dinámico, podar rawRows para quitar a los clientes de la lista de exclusión
+            // (venta mostrador, internos, etc.). El filtro de apoyo>0 ya se hizo arriba por fila.
             if(esMesDinamico){
-                const codsConApoyo = new Set(Object.keys(campAgoState.apoyo).filter(c => (campAgoState.apoyo[c]||0) > 0 && !DINAMICO_EXCLUIDOS.has(c)));
                 campAgoState.rawRows = campAgoState.rawRows.filter(r => {
                     const c = String(r['Cod de cliente']||r['COD DE CLIENTE']||'').trim();
                     const norm = /^\d+$/.test(c) ? c.padStart(6,'0') : c.toUpperCase();
-                    return codsConApoyo.has(norm);
+                    return !DINAMICO_EXCLUIDOS.has(norm);
                 });
             }
             // Aplicar overrides ficticios (cifras adicionales fijas para clientes específicos).
