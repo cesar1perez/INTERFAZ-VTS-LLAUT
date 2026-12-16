@@ -2580,6 +2580,32 @@
             '009257'  // CA¥ADA SOLIS JOSE LUIS
         ]);
 
+        // Objetivos de la campaña de acumuladores por mes dinámico. Si el código
+        // del cliente auto-detectado coincide, se le aplica el objetivo correspondiente
+        // (por default en línea ESTÁNDAR). Los que no aparezcan aquí se quedan con objetivo 0.
+        const OBJETIVOS_DINAMICOS = {
+            'NOVIEMBRE': {
+                '005955': { ESTANDAR:190, PREMIUM:0, AGM:0, VALUE:0 }, // IRVING ARIEL GRANILLO GARRIDO
+                '009732': { ESTANDAR:100, PREMIUM:0, AGM:0, VALUE:0 }, // REFAMEX SUMINISTROS AUTOMOTRIC
+                '000294': { ESTANDAR:140, PREMIUM:0, AGM:0, VALUE:0 }, // FOSADO CUEVAS SALOMON
+                '007498': { ESTANDAR:70,  PREMIUM:0, AGM:0, VALUE:0 }, // MOTA CORTES JOSE JAIME
+                '000925': { ESTANDAR:40,  PREMIUM:0, AGM:0, VALUE:0 }, // SURTIDOR DE REFACCIONES SA DE
+                '000762': { ESTANDAR:40,  PREMIUM:0, AGM:0, VALUE:0 }, // ANGEL URIEL MENDEZ DELGADO
+                '009277': { ESTANDAR:25,  PREMIUM:0, AGM:0, VALUE:0 }, // EDUARDO ROMERO MORENO
+                '000100': { ESTANDAR:12,  PREMIUM:0, AGM:0, VALUE:0 }  // CARRE¥O ORTIZ EDUARDO ARTURO
+            },
+            'DICIEMBRE': {
+                '005955': { ESTANDAR:190, PREMIUM:0, AGM:0, VALUE:0 }, // IRVING ARIEL GRANILLO GARRIDO
+                '009732': { ESTANDAR:100, PREMIUM:0, AGM:0, VALUE:0 }, // REFAMEX SUMINISTROS AUTOMOTRIC
+                '000294': { ESTANDAR:140, PREMIUM:0, AGM:0, VALUE:0 }, // FOSADO CUEVAS SALOMON
+                '007498': { ESTANDAR:70,  PREMIUM:0, AGM:0, VALUE:0 }, // MOTA CORTES JOSE JAIME
+                '000925': { ESTANDAR:40,  PREMIUM:0, AGM:0, VALUE:0 }, // SURTIDOR DE REFACCIONES SA DE
+                '000762': { ESTANDAR:40,  PREMIUM:0, AGM:0, VALUE:0 }, // ANGEL URIEL MENDEZ DELGADO
+                '009277': { ESTANDAR:25,  PREMIUM:0, AGM:0, VALUE:0 }, // EDUARDO ROMERO MORENO
+                '000100': { ESTANDAR:12,  PREMIUM:0, AGM:0, VALUE:0 }  // CARRE¥O ORTIZ EDUARDO ARTURO
+            }
+        };
+
         // Getter de clientes: para meses estáticos devuelve su lista fija;
         // para meses dinámicos construye la lista a partir de clientes con apoyo monetario > 0
         // detectados durante el procesamiento (campAgoState.apoyo + campAgoState.metaByCli).
@@ -2591,19 +2617,33 @@
                 // ===== Modo DINÁMICO (noviembre, diciembre, meses posteriores) =====
                 if(MESES_DINAMICOS.has(filt)){
                     if(!campAgoState.apoyo) return [];
-                    const dinamicos = [];
+                    const objsMes = OBJETIVOS_DINAMICOS[filt] || {};
+                    // Candidatos: todos los códigos con apoyo > 0 + todos los que tengan objetivo definido
+                    const candidatos = new Set();
                     for(const cod in campAgoState.apoyo){
-                        if((campAgoState.apoyo[cod]||0) <= 0) continue;
-                        if(DINAMICO_EXCLUIDOS.has(cod)) continue;   // lista negra (venta mostrador, internos, etc.)
+                        if((campAgoState.apoyo[cod]||0) > 0) candidatos.add(cod);
+                    }
+                    for(const cod in objsMes) candidatos.add(cod);
+                    const dinamicos = [];
+                    candidatos.forEach(cod => {
+                        if(DINAMICO_EXCLUIDOS.has(cod)) return;   // lista negra (venta mostrador, internos, etc.)
                         const meta = (campAgoState.metaByCli||{})[cod] || {};
+                        const objBase = objsMes[cod] || { PREMIUM:0, AGM:0, ESTANDAR:0, VALUE:0 };
                         dinamicos.push({
                             codCliente: cod,
                             nombre: meta.nombre || '(sin nombre)',
                             org: meta.org || 'TULANCINGO',
-                            obj: { PREMIUM:0, AGM:0, ESTANDAR:0, VALUE:0 }  // sin meta fija
+                            obj: { PREMIUM: (objBase.PREMIUM||0)*m, AGM: (objBase.AGM||0)*m, ESTANDAR: (objBase.ESTANDAR||0)*m, VALUE: (objBase.VALUE||0)*m }
                         });
-                    }
-                    dinamicos.sort((a,b) => (campAgoState.apoyo[b.codCliente]||0) - (campAgoState.apoyo[a.codCliente]||0));
+                    });
+                    // Ordenar: primero los que tienen objetivo (por cumplimiento desc), luego los que no, por apoyo desc
+                    dinamicos.sort((a,b) => {
+                        const objA = (a.obj.PREMIUM||0)+(a.obj.AGM||0)+(a.obj.ESTANDAR||0)+(a.obj.VALUE||0);
+                        const objB = (b.obj.PREMIUM||0)+(b.obj.AGM||0)+(b.obj.ESTANDAR||0)+(b.obj.VALUE||0);
+                        if(objA>0 && objB===0) return -1;
+                        if(objB>0 && objA===0) return 1;
+                        return (campAgoState.apoyo[b.codCliente]||0) - (campAgoState.apoyo[a.codCliente]||0);
+                    });
                     return dinamicos;
                 }
 
