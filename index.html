@@ -2860,30 +2860,41 @@
                     const cant = n(row['Cantidad'] || row['CANTIDAD']);
                     const apoyo = n(row['MONTOAPOYO'] || row['MontoApoyo'] || row['MONTO APOYO']);
                     if(!campAgoState.byCli[codCli]) campAgoState.byCli[codCli] = {PREMIUM:0, AGM:0, ESTANDAR:0, VALUE:0};
+                    // Leer DCTOAPOYO para filtrar outliers (ej. 37% no es de la campaña)
+                    let dctoRaw2 = row['DCTOAPOYO'] || row['Dctoapoyo'] || row['DCTO APOYO'] || row['Dcto Apoyo'] || 0;
+                    let dctoNum2 = parseFloat(String(dctoRaw2).replace('%','').replace(/,/g,'.').trim());
+                    if(isNaN(dctoNum2)) dctoNum2 = 0;
+                    if(dctoNum2 > 0 && dctoNum2 < 1) dctoNum2 = dctoNum2 * 100; // 0.05 → 5
                     // En meses de "solo apoyo" (OCT/NOV/DIC) solo contamos la cantidad si esa fila
-                    // llevó descuento adicional (MONTOAPOYO > 0). En meses previos contamos todas
-                    // las ventas del cliente en el mes.
+                    // llevó descuento adicional (MONTOAPOYO > 0) Y el DCTOAPOYO es razonable (≤10%).
+                    // Esto excluye rows anómalos como un 37% que no pertenecen a la campaña.
+                    const apoyoValido = apoyo > 0 && dctoNum2 <= 10;
                     if(linea){
                         if(esMesSoloApoyo){
-                            if(apoyo > 0) campAgoState.byCli[codCli][linea] += cant;
+                            if(apoyoValido) campAgoState.byCli[codCli][linea] += cant;
                         } else {
                             campAgoState.byCli[codCli][linea] += cant;
                         }
                     } else diag.sinLinea++;
-                    campAgoState.apoyo[codCli] = (campAgoState.apoyo[codCli]||0) + apoyo;
+                    // En meses de solo-apoyo, el total de apoyo también excluye el outlier
+                    if(esMesSoloApoyo){
+                        if(apoyoValido) campAgoState.apoyo[codCli] = (campAgoState.apoyo[codCli]||0) + apoyo;
+                    } else {
+                        campAgoState.apoyo[codCli] = (campAgoState.apoyo[codCli]||0) + apoyo;
+                    }
                     // Capturar nombre y org del cliente (para modo dinámico)
                     const nomRow = String(row['Cliente']||row['CLIENTE']||'').trim();
                     if(!campAgoState.metaByCli[codCli]) campAgoState.metaByCli[codCli] = {nombre:nomRow, org:orgLabel};
                     else if(nomRow && nomRow.length > (campAgoState.metaByCli[codCli].nombre||'').length) campAgoState.metaByCli[codCli].nombre = nomRow;
                     diag.procesadas++;
                     // Guardar fila raw si el cliente está en la lista del mes activo (modo estático),
-                    // o si es mes dinámico. Si es mes "solo apoyo" además filtramos filas con apoyo > 0
-                    // para que el export detalle coincida con la tabla.
+                    // o si es mes dinámico. En meses "solo apoyo" solo guardamos filas con apoyo válido
+                    // (apoyo > 0 Y DCTOAPOYO ≤ 10) para que el export detalle coincida con la tabla.
                     if(esMesDinamico){
-                        if(apoyo > 0) campAgoState.rawRows.push({ _org: orgLabel, ...row });
+                        if(apoyoValido) campAgoState.rawRows.push({ _org: orgLabel, ...row });
                     } else if(codsSelMes && codsSelMes.has(codCli)){
                         if(esMesSoloApoyo){
-                            if(apoyo > 0) campAgoState.rawRows.push({ _org: orgLabel, ...row });
+                            if(apoyoValido) campAgoState.rawRows.push({ _org: orgLabel, ...row });
                         } else {
                             campAgoState.rawRows.push({ _org: orgLabel, ...row });
                         }
